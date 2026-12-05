@@ -114,7 +114,8 @@ static void cmd_echo(char* args) {
             if (*p) { *p = '\0'; p++; }     // 截断文件名，继续收集后续文本 token
         } else {
             char* tok = p;
-            while (*p && *p != ' ') p++;
+            // '>' 是分隔符：紧贴形式 echo a>b 也能正确切开（bash 同款）
+            while (*p && *p != ' ' && *p != '>') p++;
             if (*p) { *p = '\0'; p++; }
             int len = klen(tok);
             if (len && tl < (int)sizeof(text) - 1) {
@@ -208,7 +209,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.4.5-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.4.6-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");

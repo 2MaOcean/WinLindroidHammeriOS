@@ -16,12 +16,18 @@
 
 #define GFX_VFB_VIRT 0xC0000000u          // framebuffer 映射窗口起点
 #define GFX_MAX_FB_BYTES (16u * 1024 * 1024) // 最多映射 16MB
+// 清屏高度裕量：GRUB 可能按 EDID 协商到比 tag height 更高的分辨率
+// （实测 1024x768 请求 → 真实 1280x800），tag 的高度没有 pitch 那样的
+// 自洽修正线索。映射与清屏多盖 32 行（512px），吃掉 768→800/1024/1200
+// 的典型偏差；写入均在 fb BAR（≥8MB）内安全。BAR 不足时裕量自动收缩。
+#define GFX_CLEAR_EXTRA_ROWS 32
 
 static uint8_t*  fb = 0;      // 虚拟地址
 static uint32_t  fb_pitch = 0;
 static uint32_t  fb_w = 0, fb_h = 0;
 static uint32_t  bpp = 0;
 static uint32_t  cols = 0, rows = 0;
+static uint32_t  clear_rows = 0;      // 清屏覆盖的像素行数（≥ fb_h，含协商裕量）
 static uint32_t  cx = 0, cy = 0;      // 字符光标
 static uint32_t  fg_color = 0xC8C8C8; // 逻辑色（0x00RRGGBB，绘制时转换到 fb 布局）
 static uint32_t  bg_color = 0x101018;
@@ -175,8 +181,10 @@ void gfx_putc(char c) {
 
 void gfx_clear(void) {
     if (!active) return;
-    uint32_t bgp = bg_pixel();
-    for (uint32_t y = 0; y < fb_h; y++) {
+    uint32_t bgp = bg_p;
+    // 清到协商裕量行：真实分辨率高于 tag height 时（如 800 vs 768），
+    // 底部残留带也能真正清掉
+    for (uint32_t y = 0; y < clear_rows; y++) {
         uint32_t* line = (uint32_t*)(fb + y * fb_pitch);
         k_memset32(line, bgp, fb_w);
     }
@@ -248,8 +256,18 @@ static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
         fb_w = fb_pitch / 4;
     }
 
+    // 高度协商裕量：真实屏可能高于 tag height（768→800 等），
+    // 映射与清屏多盖 GFX_CLEAR_EXTRA_ROWS 行；BAR 空间不足则自动收缩
+    uint32_t extra = GFX_CLEAR_EXTRA_ROWS;
+    if (fb_pitch * (fb_h + extra * 16) > GFX_MAX_FB_BYTES) {
+        uint32_t avail = (GFX_MAX_FB_BYTES - fb_bytes) / fb_pitch;
+        extra = avail / 16;
+    }
+    clear_rows = fb_h + extra * 16;
+    uint32_t map_bytes = fb_pitch * clear_rows;
+
     // 逐页映射到虚拟窗口（动态页表；新 PDE 建立时已重载 CR3）
-    for (uint32_t off = 0; off < fb_bytes; off += PAGE_SIZE) {
+    for (uint32_t off = 0; off < map_bytes; off += PAGE_SIZE) {
         if (vmm_map_page(GFX_VFB_VIRT + off, (uint32_t)(phys + off)) != 0) {
             console_puts("[GFX] map failed, serial-only mode.\n");
             return -1;
