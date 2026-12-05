@@ -92,27 +92,45 @@ static void fs_error(const char* cmd, int rc, const char* path) {
 }
 
 static void cmd_echo(char* args) {
-    // 语法: echo <text>            打印
-    //       echo <text> > file     写入(覆盖,自动补换行)
-    //       echo <text> >> file    追加(自动补换行)
+    // POSIX echo 语义（bash 同款）：'>' 位置无关的 token，
+    //   echo hello > f world  →  f = "hello world"
+    //   echo > f text         →  f = "text"（边缘语法同样正确）
+    // 覆盖(>)与追加(>>)时文本尾自动补 '\n'。
+    char text[112];
+    int tl = 0;
     int redirect = 0; // 0 无 1 覆盖 2 追加
     char* fptr = 0;
-    for (char* p = args; *p; p++) {
+
+    char* p = args;
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
         if (*p == '>') {
-            if (*(p+1) == '>') { redirect = 2; *p = '\0'; fptr = p + 2; }
-            else { redirect = 1; *p = '\0'; fptr = p + 1; }
-            break;
+            if (*(p + 1) == '>') { redirect = 2; p += 2; }
+            else { redirect = 1; p += 1; }
+            while (*p == ' ') p++;
+            fptr = p;                       // 文件名 = '>' 后的一个 token
+            while (*p && *p != ' ') p++;
+            if (*p) { *p = '\0'; p++; }     // 截断文件名，继续收集后续文本 token
+        } else {
+            char* tok = p;
+            while (*p && *p != ' ') p++;
+            if (*p) { *p = '\0'; p++; }
+            int len = klen(tok);
+            if (len && tl < (int)sizeof(text) - 1) {
+                if (tl) text[tl++] = ' ';
+                for (int i = 0; i < len && tl < (int)sizeof(text) - 1; i++) text[tl++] = tok[i];
+            }
         }
     }
-    char* text = trim(args);
+    text[tl] = '\0';
 
     if (!redirect) {
         console_puts(text);
         console_puts("\n");
         return;
     }
-    fptr = trim(fptr);
-    if (!*fptr) { console_puts("echo: missing target file\n"); return; }
+    if (!fptr || !*fptr) { console_puts("echo: missing target file\n"); return; }
     if (perm_get_level() < PERM_USER) {
         console_puts("echo: permission denied (Restricted has no fs capability)\n");
         audit_denied("echo", fptr);
@@ -121,21 +139,21 @@ static void cmd_echo(char* args) {
 
     // POSIX echo 语义：输出自带换行，写文件时文本尾自动补 '\n'
     char line[128];
-    int tl = klen(text);
-    if (tl > (int)sizeof(line) - 2) tl = (int)sizeof(line) - 2;
-    for (int i = 0; i < tl; i++) line[i] = text[i];
-    line[tl++] = '\n';
+    int wl = tl;
+    if (wl > (int)sizeof(line) - 2) wl = (int)sizeof(line) - 2;
+    for (int i = 0; i < wl; i++) line[i] = text[i];
+    line[wl++] = '\n';
 
     fs_node_t* f = vfs_resolve(fptr);
     if (!f) {
         int rc = vfs_create(fptr, VFS_FILE, &f);
         if (rc != VFS_OK) { fs_error("echo", rc, fptr); return; }
     }
-    int r = (redirect == 2) ? vfs_append(f, line, (uint32_t)tl)
-                            : vfs_write(f, line, (uint32_t)tl);
+    int r = (redirect == 2) ? vfs_append(f, line, (uint32_t)wl)
+                            : vfs_write(f, line, (uint32_t)wl);
     if (r != VFS_OK) { fs_error("echo", r, fptr); return; }
     console_puts(redirect == 2 ? "Appended " : "Wrote ");
-    console_put_dec((uint32_t)tl);
+    console_put_dec((uint32_t)wl);
     console_puts(" bytes -> ");
     console_puts(fptr);
     console_puts("\n");
@@ -190,7 +208,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.4.3-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.4.4-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");

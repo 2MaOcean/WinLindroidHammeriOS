@@ -226,6 +226,17 @@ static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
         return -1;
     }
 
+    // 分辨率自洽检测：GRUB 协商可能切换 EDID preferred 分辨率
+    // （如请求 1024x768 实得 1280x800）而 tag 的 width/height 未同步，
+    // 但 pitch 永远是硬件行宽真相。pitch/4 > width 时以 pitch 为准，
+    // 否则文字只占屏幕左上一块（实测观察）。
+    if (fb_pitch / 4 > fb_w) {
+        console_puts("[GFX] tag width disagrees with pitch (GRUB EDID negotiation), using pitch width ");
+        console_put_dec(fb_pitch / 4);
+        console_puts("\n");
+        fb_w = fb_pitch / 4;
+    }
+
     // 逐页映射到虚拟窗口（动态页表；新 PDE 建立时已重载 CR3）
     for (uint32_t off = 0; off < fb_bytes; off += PAGE_SIZE) {
         if (vmm_map_page(GFX_VFB_VIRT + off, (uint32_t)(phys + off)) != 0) {
