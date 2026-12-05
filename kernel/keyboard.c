@@ -26,6 +26,7 @@ static const char keymap_upper[] = {
 };
 
 void keyboard_interrupt_handler(void) {
+    if (!input_source_active(INPUT_SRC_KEYBOARD)) return; // 键盘源被关闭时不采集
     uint8_t scancode = inb(0x60);
 
     // Shift 按下与释放

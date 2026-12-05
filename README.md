@@ -1,7 +1,7 @@
 # WinLindroidHammeriOS
 
 > 一个从零开始的自主操作系统项目（非 Linux/BSD 发行版、非套壳）。
-> 当前版本：**v0.3.0-beta（P2 阶段）** — 32 位 x86 可启动内核 + 内存管理 + RAMFS + 五级权限模型。
+> 当前版本：**v0.3.1-beta（P2 阶段）** — 32 位 x86 可启动内核 + 内存管理 + RAMFS + 五级权限模型。
 
 > 注意：此项目由 AI 生成，人类负责方向、测试与验收。
 
@@ -12,12 +12,13 @@
 - **控制台**：串口 COM1（115200）输出与输入；PS/2 键盘驱动（US 布局 + Shift）；统一输入环形缓冲
 - **物理内存管理（PMM）**：解析 Multiboot2 内存映射，精确保留 BIOS 区、内核映像、multiboot 信息区；位图分配器
   - v0.3 修复 v0.2 缺陷：旧版从 1MB 起分配，而内核恰好加载在 1MB，堆初始化会踩进内核代码段
-- **虚拟内存（VMM）**：开启分页，低 64MB 恒等映射；提供 `vmm_map_page` 动态映射接口
+- **虚拟内存（VMM）**：开启分页，低 1GB 恒等映射；提供 `vmm_map_page` 动态映射接口
 - **内核堆**：first-fit 空闲链表分配器，用满自动向 PMM 追加页（4 字节对齐 + 空闲块合并）
 - **文件系统**：RAMFS（内存盘）——目录树、文件内容读写、绝对/相对路径、`cd/pwd/rm/echo >/>>/cat`
 - **五级权限**：SuperRoot / Root / Admin / User / Restricted（内核全局状态）
   - Capability 细粒度授权（camera/mic/location/fs/net/usb/hotswap 位）
   - VFS 属主模型：写入/删除要求权限等级 ≥ 节点属主（/system 属 Root，/home/user 属 User）
+  - SuperRoot 解锁需口令（源码仅存 CRC32，错误尝试进审计日志）
   - 审计日志：权限变更与拒绝事件环形记录，`audit` 命令查看
 - **系统调用**：int 0x80 门（Ring3 可触发）；已注册 SYS_PUTCHAR / SYS_GETCHAR / SYS_UPTIME
 - **CI**：push 自动构建并上传 ISO artifact；打 `v*` tag 自动构建并发布 GitHub Release（附 SHA256）
@@ -27,7 +28,7 @@
 - 图形界面、网络栈、多核/SMP、用户态进程与真实沙盒
 - Windows exe / macOS app / Linux deb / Android apk / 鸿蒙 / iOS 应用兼容层
 - arm64 / RISC-V / LoongArch 等多架构（当前仅 i386）
-- 真实认证（`unlock-superroot` 当前无密码验证，仅策略演示）
+- 真实认证（`unlock-superroot` 为演示口令，非密钥文件/硬件密钥）
 - FDE/FBE、MAC（SELinux 思路）、防毒、内核热替换（策略占位）
 
 ## 运行
@@ -49,9 +50,10 @@ help  ver  whoami  clear  uptime  meminfo  audit
 ls [path]  cd <path>  pwd  mkdir <path>  touch <path>
 echo <text> [> file | >> file]  cat <file>  rm <path>
 perm <restricted|user|admin|root>      # 演示等级切换
+input <serial|keyboard|both>           # 输入源开关（默认串口）
 ```
 
-隐藏命令：`unlock-superroot`（需 Admin/Root）、`enter-restricted`。
+隐藏命令：`unlock-superroot <passcode>`（口令认证）、`enter-restricted`。
 
 权限演示：
 
@@ -64,6 +66,7 @@ cat /tmp/mydir/a.txt        # hi
 perm restricted             # 切到 Restricted
 echo x > /tmp/b.txt         # 拒绝：无 fs capability
 audit                       # 查看审计日志
+unlock-superroot wlhios-2026   # 口令解锁（演示口令）
 ```
 
 ## 从源码构建

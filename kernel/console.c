@@ -64,6 +64,7 @@ char console_getchar(void) {
 
 // 这个函数可以由中断或主循环调用
 void console_poll_input(void) {
+    if (!input_source_active(INPUT_SRC_SERIAL)) return; // 串口源被关闭时不采集
     char c = console_getchar();
     if (c != 0) {
         input_push(c); // 统一送入输入子系统

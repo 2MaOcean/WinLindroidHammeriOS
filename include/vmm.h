@@ -2,9 +2,10 @@
 #define WLHIOS_VMM_H
 #include "types.h"
 
-// 本次迭代将低 64MB 物理内存 1:1 映射。
+// 低 1GB 物理内存静态 1:1 映射（256 张页表，.bss 共 1MB，由内核映像保留保护）。
 // 内核堆与 RAMFS 的动态分配页必须落在这个范围内。
-#define VMM_LINEAR_LIMIT 0x04000000u // 64MB
+// qemu/UTM 常见配置（128MB~1GB）均可完整覆盖。
+#define VMM_LINEAR_LIMIT 0x40000000u // 1GB
 
 void vmm_init(void);
 // 将物理页映射到虚拟地址（要求 virt 已落在已建页表的范围内）

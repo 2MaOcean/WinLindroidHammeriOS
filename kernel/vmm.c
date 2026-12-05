@@ -5,10 +5,10 @@
 #define PAGE_PRESENT 0x1
 #define PAGE_RW      0x2
 
-// 页目录 + 16 张页表（静态 .bss 分配，落在 kernel_end 之前，
-// 由 PMM 的内核映像保留自动保护），覆盖低 64MB 的 1:1 映射。
+// 页目录 + 256 张页表（静态 .bss 分配，落在 kernel_end 之前，
+// 由 PMM 的内核映像保留自动保护），覆盖低 1GB 的 1:1 映射。
 static uint32_t page_directory[1024] __attribute__((aligned(4096)));
-static uint32_t page_tables[16][1024] __attribute__((aligned(4096)));
+static uint32_t page_tables[256][1024] __attribute__((aligned(4096)));
 
 #define TABLE_COUNT (sizeof(page_tables) / sizeof(page_tables[0]))
 

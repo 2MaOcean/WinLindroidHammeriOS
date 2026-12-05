@@ -209,9 +209,16 @@ int vfs_append(fs_node_t* node, const char* data, uint32_t len) {
 }
 
 int vfs_read(fs_node_t* node, char* buf, uint32_t buflen) {
+    return vfs_read_at(node, 0, buf, buflen);
+}
+
+int vfs_read_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen) {
     if (!node || node->flags != VFS_FILE || !buf || buflen == 0) return -1;
-    uint32_t n = (node->size < buflen - 1) ? node->size : buflen - 1;
-    if (n && node->data) k_memcpy(buf, (char*)node->data, n);
+    if (offset >= node->size) return 0; // 到文件尾
+    uint32_t avail = node->size - offset;
+    uint32_t cap = buflen - 1;
+    uint32_t n = (avail < cap) ? avail : cap;
+    if (n && node->data) k_memcpy(buf, (char*)node->data + offset, n);
     buf[n] = '\0';
     return (int)n;
 }

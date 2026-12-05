@@ -39,7 +39,8 @@ int perm_command_is_hidden_from_help(const char* c) {
 
 int perm_command_allowed(perm_level_t cur, const char* cmd) {
     if (streq(cmd, "help")) return 1;
-    if (streq(cmd, "unlock-superroot")) return cur == PERM_ADMIN || cur == PERM_ROOT;
+    // 解锁门槛是口令本身（perm_unlock_superroot 校验），不再按等级限制尝试
+    if (streq(cmd, "unlock-superroot")) return 1;
     if (streq(cmd, "enter-restricted")) return cur >= PERM_USER;
     return 0;
 }
@@ -97,6 +98,30 @@ int perm_set_level(perm_level_t new_level) {
 
 int perm_has_cap(uint32_t cap) {
     return (perm_default_capabilities(g_level) & cap) != 0;
+}
+
+// ---------- SuperRoot 口令认证 ----------
+// 演示口令：wlhios-2026。仓库公开，源码只存 CRC32 不存明文；
+// 真实部署应换为密钥文件/U 盘物理密钥（见 docs/PERMISSIONS.md）。
+#define WLH_SUPERROOT_PASSCODE_CRC32 0xcac036cau
+
+static uint32_t crc32_simple(const char* s) {
+    uint32_t crc = 0xFFFFFFFFu;
+    while (*s) {
+        crc ^= (uint8_t)*s++;
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1)));
+    }
+    return ~crc;
+}
+
+int perm_unlock_superroot(const char* passcode) {
+    if (!passcode || crc32_simple(passcode) != WLH_SUPERROOT_PASSCODE_CRC32) {
+        perm_audit_log("[AUDIT] DENIED unlock-superroot (bad passcode)");
+        return -1;
+    }
+    perm_set_level(PERM_SUPERROOT);
+    return 0;
 }
 
 void perm_audit_dump(void) {

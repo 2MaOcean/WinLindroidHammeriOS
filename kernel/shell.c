@@ -135,10 +135,11 @@ void shell_run(void) {
             console_puts("  ls [path] | cd <path> | pwd | mkdir <path> | touch <path>\n");
             console_puts("  echo <text> [> file | >> file] | cat <file> | rm <path>\n");
             console_puts("  perm <restricted|user|admin|root>   # demo level switch\n");
+            console_puts("  input <serial|keyboard|both>        # input source\n");
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.3.0-beta (P2) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.3.1-beta (P2) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -190,9 +191,19 @@ void shell_run(void) {
             if (!*args) { console_puts("usage: cat <file>\n"); continue; }
             fs_node_t* f = vfs_resolve(args);
             if (!f || f->flags != VFS_FILE) { console_puts("cat: file not found\n"); continue; }
-            char content[256];
-            if (vfs_read(f, content, sizeof(content)) < 0 || !f->size) console_puts("(empty file)\n");
-            else { console_puts(content); console_puts("\n"); }
+            if (f->size == 0) { console_puts("(empty file)\n"); continue; }
+            // 分块循环读取，支持大文件（受堆容量限制）
+            char chunk[129];
+            uint32_t off = 0;
+            while (1) {
+                int got = vfs_read_at(f, off, chunk, sizeof(chunk));
+                if (got < 0) { console_puts("cat: read error\n"); break; }
+                if (got == 0) break;
+                console_puts(chunk);
+                off += (uint32_t)got;
+                if ((uint32_t)got < sizeof(chunk) - 1) break;
+            }
+            console_puts("\n");
         }
         else if (streq(cmd, "rm")) {
             if (!*args) console_puts("usage: rm <path>\n");
@@ -202,6 +213,13 @@ void shell_run(void) {
         else if (streq(cmd, "echo")) cmd_echo(args);
 
         // ---------- 权限演示 ----------
+        else if (streq(cmd, "input")) {
+            // 语法: input <serial|keyboard|both>  切换输入源，避免双份字符
+            if (streq(args, "serial")) { input_set_source(INPUT_SRC_SERIAL); console_puts("Input source: serial only.\n"); }
+            else if (streq(args, "keyboard")) { input_set_source(INPUT_SRC_KEYBOARD); console_puts("Input source: PS/2 keyboard only.\n"); }
+            else if (streq(args, "both")) { input_set_source(INPUT_SRC_BOTH); console_puts("Input source: serial + keyboard.\n"); }
+            else console_puts("usage: input <serial|keyboard|both>\n");
+        }
         else if (streq(cmd, "perm")) {
             // 语法: perm <restricted|user|admin|root>
             perm_level_t target;
@@ -217,14 +235,13 @@ void shell_run(void) {
             console_puts("\n");
         }
         else if (streq(cmd, "unlock-superroot")) {
-            if (perm_command_allowed(perm_get_level(), cmd)) {
-                perm_set_level(PERM_SUPERROOT);
-                console_puts("[SYSTEM] SuperRoot unlocked. Hotswap policy:\n");
+            if (!*args) { console_puts("usage: unlock-superroot <passcode>\n"); continue; }
+            if (perm_unlock_superroot(args) == 0) {
+                console_puts("[SYSTEM] SuperRoot unlocked (passcode accepted). Hotswap policy:\n");
                 console_puts(perm_hotswap_policy_text());
                 console_puts("\n");
             } else {
-                console_puts("[ERROR] Permission denied (Admin/Root required).\n");
-                perm_audit_log("[AUDIT] DENIED unlock-superroot (insufficient level)");
+                console_puts("[ERROR] Bad passcode. Attempt recorded in audit log.\n");
             }
         }
         else if (streq(cmd, "enter-restricted")) {

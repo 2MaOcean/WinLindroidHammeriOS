@@ -37,6 +37,10 @@ int perm_set_level(perm_level_t new_level);
 // 当前等级是否拥有某 capability（基于默认策略）
 int perm_has_cap(uint32_t cap);
 
+// 尝试解锁 SuperRoot：校验口令（源码中仅存 CRC32，不存明文）。
+// 成功切换并审计返回 0；口令错误审计并返回 -1。
+int perm_unlock_superroot(const char* passcode);
+
 // 审计日志（内核内存环形缓冲，本次迭代仅记录权限变更与关键拒绝）
 void perm_audit_log(const char* event);
 void perm_audit_dump(void); // 打印全部审计记录

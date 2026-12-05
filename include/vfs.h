@@ -33,7 +33,9 @@ int vfs_delete(const char* path); // 0=成功 -1=拒绝或失败
 
 int vfs_write(fs_node_t* node, const char* data, uint32_t len);   // 覆盖
 int vfs_append(fs_node_t* node, const char* data, uint32_t len);  // 追加
-int vfs_read(fs_node_t* node, char* buf, uint32_t buflen);        // 返回读取字节数
+int vfs_read(fs_node_t* node, char* buf, uint32_t buflen);        // 从头读；返回读取字节数
+// 从 offset 读，供 cat 分块循环读取大文件；返回拷贝字节数（0=到文件尾）
+int vfs_read_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen);
 
 void vfs_list(const char* path);          // ls [path]
 int  vfs_set_cwd(const char* path);       // cd；0=成功
