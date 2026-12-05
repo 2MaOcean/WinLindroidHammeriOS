@@ -13,19 +13,44 @@ static inline uint8_t inb(uint16_t port) {
 }
 
 static void serial_init(void) {
-    outb(SERIAL_PORT + 1, 0x00);    
-    outb(SERIAL_PORT + 3, 0x80);    
-    outb(SERIAL_PORT + 0, 0x01);    
-    outb(SERIAL_PORT + 1, 0x00);    
-    outb(SERIAL_PORT + 3, 0x03);    
-    outb(SERIAL_PORT + 2, 0xC7);    
+    outb(SERIAL_PORT + 1, 0x00);
+    outb(SERIAL_PORT + 3, 0x80);
+    outb(SERIAL_PORT + 0, 0x01);
+    outb(SERIAL_PORT + 1, 0x00);
+    outb(SERIAL_PORT + 3, 0x03);
+    outb(SERIAL_PORT + 2, 0xC7);
     outb(SERIAL_PORT + 4, 0x0B);
 }
 
+// 当前 EFLAGS 的 IF 位（中断是否开启）
+static inline int interrupts_enabled(void) {
+    uint32_t ef;
+    __asm__ volatile("pushfl; popl %0" : "=r"(ef));
+    return (ef & 0x200) != 0;
+}
+
+// 等待 LSR 出现 mask 位。FIFO 满/未发完时：
+//   - 中断开启（正常主循环）：hlt 睡到下一个 PIT tick 再查。
+//     部分模拟器前端（Vectras 等）只在事件循环被踢时消费 chardev，
+//     纯旋转忙等可能长期不给它机会——改用时钟驱动推进，
+//     输出从此不依赖输入事件（修复大块输出停摆/积压）。
+//   - 中断关闭（异常处理上下文，isr stub 已 cli）：退化为纯忙等，
+//     绝不能 hlt（会永远睡死）。
+static void uart_wait(uint8_t mask) {
+    while ((inb(SERIAL_PORT + 5) & mask) == 0) {
+        if (interrupts_enabled()) __asm__ volatile("hlt");
+    }
+}
+
 static void serial_putc(char c) {
-    while ((inb(SERIAL_PORT + 5) & 0x20) == 0);
+    uart_wait(0x20);        // THR/FIFO 有空间即可写（不再额外等 TEMT）
     outb(SERIAL_PORT, c);
-    while ((inb(SERIAL_PORT + 5) & 0x40) == 0);
+}
+
+// 强制排空：等 UART 把所有字节物理发完（TEMT）。
+// 大块输出（cat）每个分块末尾调用，保证内容真正离开内核。
+void console_flush(void) {
+    uart_wait(0x40);
 }
 
 void console_init(void) { serial_init(); }

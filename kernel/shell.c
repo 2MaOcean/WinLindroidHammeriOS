@@ -188,7 +188,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.3.2-beta (P2) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.3.3-beta (P2) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -247,7 +247,9 @@ void shell_run(void) {
             fs_node_t* f = vfs_resolve(args);
             if (!f || f->flags != VFS_FILE) { console_puts("cat: file not found\n"); continue; }
             if (f->size == 0) { console_puts("(empty file)\n"); continue; }
-            // 分块循环读取，支持大文件（受堆容量限制）
+            // 分块循环读取，支持大文件（受堆容量限制）。
+            // 每块输出后强制排空 UART：内容立即离开内核，
+            // 且 hlt 等待给模拟器前端消费 chardev 的机会。
             char chunk[129];
             uint32_t off = 0;
             while (1) {
@@ -255,6 +257,7 @@ void shell_run(void) {
                 if (got < 0) { console_puts("cat: read error\n"); break; }
                 if (got == 0) break;
                 console_puts(chunk);
+                console_flush();
                 off += (uint32_t)got;
                 if ((uint32_t)got < sizeof(chunk) - 1) break;
             }
