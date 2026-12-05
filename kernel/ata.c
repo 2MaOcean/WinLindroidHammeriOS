@@ -15,6 +15,7 @@
 static inline void outb_p(uint16_t port, uint8_t v) { __asm__ volatile("outb %0, %1"::"a"(v),"Nd"(port)); }
 static inline uint8_t inb_p(uint16_t port) { uint8_t r; __asm__ volatile("inb %1, %0":"=a"(r):"Nd"(port)); return r; }
 static inline uint16_t inw_p(uint16_t port) { uint16_t r; __asm__ volatile("inw %1, %0":"=a"(r):"Nd"(port)); return r; }
+static inline void outw_p(uint16_t port, uint16_t v) { __asm__ volatile("outw %0, %1"::"a"(v),"Nd"(port)); }
 
 // 400ns 等待（读状态寄存器 4 次）
 static void ata_400ns(uint16_t ctrl) {
@@ -121,6 +122,25 @@ int ata_read_lba(uint32_t lba, uint16_t* buf) {
     if (r != 0) return -1;
     ata_read_words(g_disk_io, buf);
     return 0;
+}
+
+// LBA28 PIO 写一个扇区（仅 ATA 盘；调用方保证 lba 合法、buf 256 字）
+int ata_write_lba(uint32_t lba, const uint16_t* buf) {
+    if (g_disk_io < 0) return -2;
+    if (lba >= 0x10000000u) return -1;
+    outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
+    outb_p(g_disk_io + 2, 1);
+    outb_p(g_disk_io + 3, (uint8_t)(lba & 0xFF));
+    outb_p(g_disk_io + 4, (uint8_t)((lba >> 8) & 0xFF));
+    outb_p(g_disk_io + 5, (uint8_t)((lba >> 16) & 0xFF));
+    outb_p(g_disk_io + 7, 0x30);                        // WRITE SECTORS
+    int r = ata_wait_ready(g_disk_io);
+    if (r != 0) return -1;
+    for (int i = 0; i < 256; i++) outw_p(g_disk_io, buf[i]);
+    // 等待写盘完成（BSY 清零）
+    for (int i = 0; i < 1000000; i++)
+        if (!(inb_p(g_disk_io + 7) & 0x80)) return 0;
+    return -1;
 }
 
 void ata_dump_lba(uint32_t lba) {

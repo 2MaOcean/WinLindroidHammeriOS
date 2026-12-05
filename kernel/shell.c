@@ -19,6 +19,10 @@
 
 static int streq(const char* a, const char* b) { while (*a && *b) { if (*a != *b) return 0; a++; b++; } return *a == *b; }
 static int klen(const char* s) { int n = 0; while (s[n]) n++; return n; }
+static int k_memcmp(const char* a, const char* b, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) if (a[i] != b[i]) return (uint8_t)a[i] - (uint8_t)b[i];
+    return 0;
+}
 
 // 去掉首尾空格，返回新起点（原串被右侧截断）
 static char* trim(char* s) {
@@ -221,10 +225,11 @@ void shell_run(void) {
             console_puts("  ps                                  # process table\n");
             console_puts("  ata                                 # ATA/ATAPI devices\n");
             console_puts("  ataread <lba>                       # dump disk sector\n");
+            console_puts("  atawrite <lba> <text>               # write+verify (lba>=1000)\n");
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.6.0-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.6.1-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -352,6 +357,46 @@ void shell_run(void) {
                 while (*s) { if (*s < '0' || *s > '9') { ok = 0; break; } lba = lba * 10 + (*s - '0'); s++; }
                 if (ok) ata_dump_lba(lba);
                 else console_puts("ataread: bad lba number\n");
+            }
+        }
+        else if (streq(cmd, "atawrite")) {
+            // atawrite <lba> <text>：写扇区 + 读回验证（避开 MBR 建议用 lba>=1000）
+            // 解析:args = "<lba> <text>",text 可含空格
+            char* sp = args;
+            while (*sp && *sp != ' ') sp++;
+            if (!*sp) { console_puts("usage: atawrite <lba> <text>\n"); }
+            else {
+                *sp = '\0';
+                char* text = sp + 1;
+                uint32_t lba = 0; const char* s = args;
+                int ok = *s != 0;
+                while (*s) { if (*s < '0' || *s > '9') { ok = 0; break; } lba = lba * 10 + (*s - '0'); s++; }
+                if (!ok || lba == 0) { console_puts("atawrite: bad lba (lba 0 is MBR, refused)\n"); }
+                else if (lba < 1000) { console_puts("atawrite: use lba >= 1000 (protect partition area)\n"); }
+                else if (!*text) { console_puts("atawrite: empty text\n"); }
+                else {
+                    static uint16_t wbuf[256];
+                    char* bytes = (char*)wbuf;
+                    int tlen = klen(text);
+                    if (tlen > 511) tlen = 511;
+                    for (int i = 0; i < 512; i++) bytes[i] = 0;
+                    for (int i = 0; i < tlen; i++) bytes[i] = text[i];
+                    int wr = ata_write_lba(lba, wbuf);
+                    if (wr != 0) { console_puts("atawrite: write error\n"); }
+                    else {
+                        static uint16_t rbuf[256];
+                        int rd = ata_read_lba(lba, rbuf);
+                        if (rd != 0 || k_memcmp((const char*)rbuf, bytes, tlen) != 0) {
+                            console_puts("atawrite: VERIFY MISMATCH\n");
+                        } else {
+                            console_puts("atawrite: wrote+verified ");
+                            console_put_dec((uint32_t)tlen);
+                            console_puts(" bytes at LBA ");
+                            console_put_dec(lba);
+                            console_puts("\n");
+                        }
+                    }
+                }
             }
         }
 
