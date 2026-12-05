@@ -219,10 +219,11 @@ void shell_run(void) {
             console_puts("  user [hello|echo]                   # run Ring3 program\n");
             console_puts("  ps                                  # process table\n");
             console_puts("  ata                                 # ATA/ATAPI devices\n");
+            console_puts("  ataread <lba>                       # dump disk sector\n");
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.4-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.5-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -332,6 +333,17 @@ void shell_run(void) {
         else if (streq(cmd, "ata")) {
             // ATA/ATAPI 设备识别（磁盘线第一步：只读不写）
             ata_scan();
+        }
+        else if (streq(cmd, "ataread")) {
+            // ataread <lba>：hexdump 一个扇区前 16 行
+            if (!*args) { console_puts("usage: ataread <lba>\n"); }
+            else {
+                uint32_t lba = 0; const char* s = args;
+                int ok = *s != 0;
+                while (*s) { if (*s < '0' || *s > '9') { ok = 0; break; } lba = lba * 10 + (*s - '0'); s++; }
+                if (ok) ata_dump_lba(lba);
+                else console_puts("ataread: bad lba number\n");
+            }
         }
 
         // ---------- 权限演示 ----------

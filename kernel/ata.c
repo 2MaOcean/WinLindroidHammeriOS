@@ -71,6 +71,10 @@ static int ata_identify(uint16_t io, uint16_t ctrl, int drive, uint16_t* id) {
     return 0;
 }
 
+// 全局记住扫描到的第一块 ATA 盘位置（读命令用）；-1 = 无盘
+static int g_disk_io = -1;
+static int g_disk_drive = 0;
+
 void ata_scan(void) {
     static const char* chan_name[2] = { "primary  ", "secondary" };
     uint16_t chans[2] = { ATA_PRIMARY, ATA_SECONDARY };
@@ -98,6 +102,40 @@ void ata_scan(void) {
             console_puts("\" ");
             console_put_dec(sectors / 2048);
             console_puts(" MB\n");
+            if (g_disk_io < 0) { g_disk_io = chans[c]; g_disk_drive = d; }
         }
+    }
+}
+
+// LBA28 PIO 读一个扇区（仅 ATA 盘）
+int ata_read_lba(uint32_t lba, uint16_t* buf) {
+    if (g_disk_io < 0) return -2;                       // 无可用 ATA 盘
+    if (lba >= 0x10000000u) return -1;                  // 超 28 位范围
+    outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
+    outb_p(g_disk_io + 2, 1);                           // 读 1 扇区
+    outb_p(g_disk_io + 3, (uint8_t)(lba & 0xFF));
+    outb_p(g_disk_io + 4, (uint8_t)((lba >> 8) & 0xFF));
+    outb_p(g_disk_io + 5, (uint8_t)((lba >> 16) & 0xFF));
+    outb_p(g_disk_io + 7, 0x20);                        // READ SECTORS
+    int r = ata_wait_ready(g_disk_io);
+    if (r != 0) return -1;
+    ata_read_words(g_disk_io, buf);
+    return 0;
+}
+
+void ata_dump_lba(uint32_t lba) {
+    static uint16_t buf[256];
+    int r = ata_read_lba(lba, buf);
+    if (r == -2) { console_puts("ataread: no ATA disk (try qemu -drive file=disk.img,format=raw,if=ide)\n"); return; }
+    if (r != 0) { console_puts("ataread: read error\n"); return; }
+    for (uint32_t i = 0; i < 256; i++) {
+        if (i % 8 == 0) {
+            console_puthex32(lba * 512 + i * 2);
+            console_puts(": ");
+        }
+        console_puthex32(((uint32_t)buf[i + 1] << 16) | buf[i]); // 大端展示两个字节
+        i++; // 每行 4 个双字 = 16 字节
+        console_puts(" ");
+        if (i % 8 == 0) console_puts("\n");
     }
 }
