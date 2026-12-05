@@ -9,6 +9,7 @@
 #include "syscall.h"
 #include "user.h"
 #include "proc.h"
+#include "ata.h"
 #include "types.h"
 
 // 交互式 Shell（串口）。所有权限判断走内核全局权限状态与 VFS 属主模型。
@@ -217,10 +218,11 @@ void shell_run(void) {
             console_puts("  input <serial|keyboard|both>        # input source\n");
             console_puts("  user [hello|echo]                   # run Ring3 program\n");
             console_puts("  ps                                  # process table\n");
+            console_puts("  ata                                 # ATA/ATAPI devices\n");
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.3-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.4-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -326,6 +328,10 @@ void shell_run(void) {
         }
         else if (streq(cmd, "ps")) {
             proc_list();
+        }
+        else if (streq(cmd, "ata")) {
+            // ATA/ATAPI 设备识别（磁盘线第一步：只读不写）
+            ata_scan();
         }
 
         // ---------- 权限演示 ----------
