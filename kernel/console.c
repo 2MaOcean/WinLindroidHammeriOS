@@ -29,22 +29,42 @@ static inline int interrupts_enabled(void) {
     return (ef & 0x200) != 0;
 }
 
-// 等待 LSR 出现 mask 位。FIFO 满/未发完时：
-//   - 中断开启（正常主循环）：hlt 睡到下一个 PIT tick 再查。
-//     部分模拟器前端（Vectras 等）只在事件循环被踢时消费 chardev，
-//     纯旋转忙等可能长期不给它机会——改用时钟驱动推进，
-//     输出从此不依赖输入事件（修复大块输出停摆/积压）。
-//   - 中断关闭（异常处理上下文，isr stub 已 cli）：退化为纯忙等，
-//     绝不能 hlt（会永远睡死）。
+// 等待 LSR 出现 mask 位。策略（针对部分模拟器前端只在事件循环
+// 被踢时消费 chardev 的问题）：
+//   1) 先高频自旋：每次 inb 都会退出 TCG 执行块进模拟器主循环，
+//      给前端消费机会；输出推进不依赖输入事件。
+//   2) 自旋超限后 hlt 短睡（等 PIT），但 hlt 至多 8 次：
+//      实测个别前端 PIT 注入偶发丢失，纯 hlt 会睡到下一个输入事件
+//      （12s 停摆样本）；超限后回到纯自旋，绝不永久睡死。
+//   3) 中断关闭（异常上下文，isr stub 已 cli）：纯忙等，绝不 hlt。
+static uint32_t g_tx_bytes = 0;    // 已写字节数
+static uint32_t g_wait_events = 0; // uart_wait 实际等待次数
+static uint32_t g_hlt_count = 0;   // hlt 次数
+
 static void uart_wait(uint8_t mask) {
+    uint32_t spin = 0;
+    uint32_t sleeps = 0;
+    if ((inb(SERIAL_PORT + 5) & mask) == 0) g_wait_events++;
     while ((inb(SERIAL_PORT + 5) & mask) == 0) {
-        if (interrupts_enabled()) __asm__ volatile("hlt");
+        if (!interrupts_enabled()) continue;  // 异常上下文：纯忙等
+        if (++spin < 200000u) continue;       // 自旋段：高频 inb 踢前端
+        spin = 0;
+        if (++sleeps > 8) continue;           // hlt 至多 8 次，防 PIT 不投递睡死
+        g_hlt_count++;
+        __asm__ volatile("hlt");
     }
+}
+
+void console_get_stats(uint32_t* tx, uint32_t* waits, uint32_t* hlts) {
+    if (tx) *tx = g_tx_bytes;
+    if (waits) *waits = g_wait_events;
+    if (hlts) *hlts = g_hlt_count;
 }
 
 static void serial_putc(char c) {
     uart_wait(0x20);        // THR/FIFO 有空间即可写（不再额外等 TEMT）
     outb(SERIAL_PORT, c);
+    g_tx_bytes++;
 }
 
 // 强制排空：等 UART 把所有字节物理发完（TEMT）。

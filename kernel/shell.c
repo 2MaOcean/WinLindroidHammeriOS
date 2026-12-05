@@ -148,6 +148,7 @@ void shell_run(void) {
     console_puts("WLHIOS shell ready. Type 'help'.\n");
 
     while (1) {
+        console_flush(); // 提示符兜底排空：任何大输出路径的残留在这里强制落地
         console_puts("wlhios:");
         char pbuf[128];
         vfs_get_cwd_path(pbuf, sizeof(pbuf));
@@ -181,6 +182,7 @@ void shell_run(void) {
         if (streq(cmd, "help")) {
             console_puts("Commands:\n");
             console_puts("  help | ver | whoami | clear | uptime | meminfo | audit\n");
+            console_puts("  serialstat                          # UART output stats\n");
             console_puts("  ls [path] | cd <path> | pwd | mkdir <path> | touch <path>\n");
             console_puts("  echo <text> [> file | >> file] | cat <file> | rm <path>\n");
             console_puts("  perm <restricted|user|admin|root>   # demo level switch\n");
@@ -188,7 +190,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.3.3-beta (P2) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.3.4-beta (P2) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -218,6 +220,18 @@ void shell_run(void) {
         else if (streq(cmd, "audit")) {
             console_puts("Permission audit log (newest last):\n");
             perm_audit_dump();
+        }
+        else if (streq(cmd, "serialstat")) {
+            // 串口输出诊断：排空状态与 hlt 使用情况（停摆抓现行用）
+            uint32_t tx, waits, hlts;
+            console_get_stats(&tx, &waits, &hlts);
+            console_puts("UART stats: tx=");
+            console_put_dec(tx);
+            console_puts(" wait_events=");
+            console_put_dec(waits);
+            console_puts(" hlts=");
+            console_put_dec(hlts);
+            console_puts("\n");
         }
 
         // ---------- 文件系统 ----------

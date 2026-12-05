@@ -140,4 +140,5 @@ void perm_audit_dump(void) {
         console_puts(audit_buf[(start + i) % AUDIT_SLOTS]);
         console_puts("\n");
     }
+    console_flush(); // 统一排空：大输出后强制等 UART 发完（与 cat 同一修复路径）
 }

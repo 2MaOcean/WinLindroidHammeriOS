@@ -9,6 +9,8 @@ void console_puts(const char* s);
 void console_puthex32(uint32_t v);
 void console_put_dec(uint32_t v);
 void console_flush(void); // 等 UART 全部发完（大块输出后调用）
+// 串口输出诊断：已写字节 / 等待事件数 / hlt 次数
+void console_get_stats(uint32_t* tx, uint32_t* waits, uint32_t* hlts);
 
 // 新增：专门用于串口输入的轮询
 char console_getchar(void);
