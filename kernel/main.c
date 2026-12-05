@@ -2,6 +2,7 @@
 #include "permission.h"
 #include "shell.h"
 #include "gdt.h"
+#include "tss.h"
 #include "idt.h"
 #include "pmm.h"
 #include "vmm.h"
@@ -10,7 +11,7 @@
 #include "gfx.h"
 #include "types.h"
 
-#define WLH_VERSION "v0.4.7-beta (P3 graphics)"
+#define WLH_VERSION "v0.5.0-beta (P3 userland)"
 
 // POST 码：每个启动阶段写 0x80，配合 debug 卡/主板 debug LED 真机定位
 static inline void post_code(uint8_t code) {
@@ -35,7 +36,8 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
         console_puts("[WARN] Bad multiboot2 magic, boot info may be invalid.\n");
     }
 
-    gdt_init();          post_code(0x10);
+    gdt_init();          post_code(0x10);   // 6 项 GDT（用户段 + TSS）
+    tss_init();          post_code(0x14);   // Ring3 中断内核栈
     pmm_init(mb_info);   post_code(0x20);   // 解析 mmap，精确保留内核/保留区
     vmm_init();          post_code(0x30);   // 开启分页，1:1 映射低 1GB + 动态页表
     heap_init();         post_code(0x40);

@@ -14,7 +14,7 @@
 // 逐页映射到虚拟窗口 GFX_VFB_VIRT（动态页表）。
 // 绘制全部按 tag/直设返回的实际 width/height/pitch/bpp，不假设分辨率。
 
-#define GFX_VFB_VIRT 0xC0000000u          // framebuffer 映射窗口起点
+#define GFX_VFB_VIRT 0xE0000000u          // framebuffer 映射窗口（3GB+ 内核区；0~3GB 留给用户空间）
 #define GFX_MAX_FB_BYTES (16u * 1024 * 1024) // 最多映射 16MB
 // 清屏高度裕量：GRUB 可能按 EDID 协商到比 tag height 更高的分辨率
 // （实测 1024x768 请求 → 真实 1280x800），tag 的高度没有 pitch 那样的
@@ -268,7 +268,7 @@ static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
 
     // 逐页映射到虚拟窗口（动态页表；新 PDE 建立时已重载 CR3）
     for (uint32_t off = 0; off < map_bytes; off += PAGE_SIZE) {
-        if (vmm_map_page(GFX_VFB_VIRT + off, (uint32_t)(phys + off)) != 0) {
+        if (vmm_map_page(GFX_VFB_VIRT + off, (uint32_t)(phys + off), 0) != 0) {
             console_puts("[GFX] map failed, serial-only mode.\n");
             return -1;
         }

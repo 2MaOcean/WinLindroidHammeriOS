@@ -9,9 +9,9 @@
 #define VMM_STATIC_MAP_BYTES 0x08000000u // 静态 1:1 覆盖量（128MB），之外按需动态建
 
 void vmm_init(void);
-// 将物理页映射到虚拟地址（要求 virt 已落在已建页表的范围内）
-// 返回 0 成功，-1 失败（越界/页表未建）
-int vmm_map_page(uint32_t virt, uint32_t phys);
+// 将物理页映射到虚拟地址；user=1 时页标记 U/S（Ring3 可访问，
+// 同步置位所在 PDE）。返回 0 成功，-1 失败（越界/无页表内存）
+int vmm_map_page(uint32_t virt, uint32_t phys, int user);
 uint32_t vmm_get_mapped_mb(void); // 已映射的内存大小（MB），用于启动打印
 
 #endif

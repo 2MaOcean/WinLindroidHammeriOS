@@ -1,14 +1,15 @@
 .RECIPEPREFIX := >
 CC ?= gcc
 LD ?= ld
+NASM ?= nasm
 
-CFLAGS := -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin -Wall -Wextra -O2 -Iinclude
+CFLAGS := -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin -Wall -Wextra -O2 -Iinclude -Ibuild
 LDFLAGS := -m elf_i386 -T linker.ld
 
 # 自动收集 kernel/ 下的 C 源文件，新增 .c 无需改 Makefile
 CSRC := $(wildcard kernel/*.c)
 COBJ := $(patsubst kernel/%.c,build/%.o,$(CSRC))
-AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o
+AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o build/enter_user.asm.o
 OBJS := $(AOBJ) $(COBJ)
 
 all: build/wlhios-kernel.elf
@@ -16,16 +17,26 @@ all: build/wlhios-kernel.elf
 build:
 >mkdir -p build
 
+# 内核 C 源
 build/%.o: kernel/%.c | build
 >$(CC) $(CFLAGS) -c $< -o $@
 
+# 内核汇编入口
 build/%.asm.o: boot/%.asm | build
->nasm -f elf32 $< -o $@
+>$(NASM) -f elf32 $< -o $@
 
 build/%.o: boot/%.S | build
 >$(CC) -m32 -c $< -o $@
 
-build/wlhios-kernel.elf: $(OBJS) linker.ld
+# Ring3 用户程序：汇编 → 链接到 0x400000 → 裸二进制 → C 数组头
+build/userprog.bin: user/hello.S | build
+>$(NASM) -f elf32 -o build/hello_asm.o user/hello.S
+>$(LD) -m elf_i386 -Ttext=0x00400000 --oformat binary -o $@ build/hello_asm.o
+
+build/userprog_bin.h: build/userprog.bin
+>python3 tools/bin2h.py build/userprog.bin > $@
+
+build/wlhios-kernel.elf: $(OBJS) linker.ld build/userprog_bin.h
 >$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 iso: build/wlhios-kernel.elf
@@ -35,7 +46,7 @@ iso: build/wlhios-kernel.elf
 >grub-mkrescue -o build/wlhios.iso build/iso
 
 run: iso
->qemu-system-i386 -cdrom build/wlhios.iso -serial stdio -display none -monitor none -no-reboot
+>qemu-system-i386 -cdrom build/wlhios.iso -serial stdio -monitor none -no-reboot
 
 clean:
 >rm -rf build

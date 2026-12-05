@@ -29,7 +29,7 @@ static int heap_grow(void) {
     }
     // 静态 1:1 只预建 128MB；之外的页按需动态建立 1:1 映射
     if ((uint32_t)page >= VMM_STATIC_MAP_BYTES) {
-        if (vmm_map_page((uint32_t)page, (uint32_t)page) != 0) {
+        if (vmm_map_page((uint32_t)page, (uint32_t)page, 0) != 0) {
             pmm_free_page(page);
             return -1;
         }

@@ -1,4 +1,5 @@
 #include "gdt.h"
+#include "tss.h"
 
 struct gdt_entry {
     uint16_t limit_low;
@@ -14,13 +15,13 @@ struct gdt_ptr {
     uint32_t base;
 } __attribute__((packed));
 
-static struct gdt_entry gdt[3];
+// 0=空 1=内核代码 2=内核数据 3=用户代码 4=用户数据 5=TSS
+static struct gdt_entry gdt[6];
 static struct gdt_ptr gp;
 
-// 外部汇编函数：加载 GDT
 extern void gdt_flush(uint32_t);
+extern void tss_flush(void);
 
-// 设置 GDT 表项
 static void gdt_set_gate(int32_t num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran) {
     gdt[num].base_low = (base & 0xFFFF);
     gdt[num].base_middle = (base >> 16) & 0xFF;
@@ -32,16 +33,20 @@ static void gdt_set_gate(int32_t num, uint32_t base, uint32_t limit, uint8_t acc
 }
 
 void gdt_init(void) {
-    gp.limit = (sizeof(struct gdt_entry) * 3) - 1;
+    gp.limit = (sizeof(struct gdt_entry) * 6) - 1;
     gp.base = (uint32_t)&gdt;
 
-    // 1. 空描述符
+    // 0. 空描述符
     gdt_set_gate(0, 0, 0, 0, 0);
-    // 2. 内核代码段 (Ring 0)
+    // 1/2. 内核代码/数据（Ring0）
     gdt_set_gate(1, 0, 0xFFFFFFFF, 0x9A, 0xCF);
-    // 3. 内核数据段 (Ring 0)
     gdt_set_gate(2, 0, 0xFFFFFFFF, 0x92, 0xCF);
+    // 3/4. 用户代码/数据（Ring3：access bit5-6 = DPL3，0x9A|0x60=0xFA）
+    gdt_set_gate(3, 0, 0xFFFFFFFF, 0xFA, 0xCF);
+    gdt_set_gate(4, 0, 0xFFFFFFFF, 0xF2, 0xCF);
+    // 5. TSS（Ring3 中断时 CPU 由此取 Ring0 栈 ss0:esp0）
+    gdt_set_gate(5, (uint32_t)&tss, sizeof(tss_entry_t) - 1, 0x89, 0x00);
 
-    // 加载 GDT，这在汇编里会刷新段寄存器
     gdt_flush((uint32_t)&gp);
+    tss_flush();
 }

@@ -43,13 +43,15 @@ void vmm_init(void) {
     console_puts(" MB.\n");
 }
 
-int vmm_map_page(uint32_t virt, uint32_t phys) {
+int vmm_map_page(uint32_t virt, uint32_t phys, int user) {
     if (phys & (PAGE_SIZE - 1)) return -1; // 物理页必须 4KB 对齐
     uint32_t t = virt / 0x400000;          // 4MB 目录项
     uint32_t i = (virt % 0x400000) / 0x1000;
+    uint32_t user_bit = user ? 0x4 : 0;    // PTE/PDE 的 U/S 位
     if (t < TABLE_COUNT) {
         // 静态区（低 1GB）：直接写预建页表
-        page_tables[t][i] = phys | PAGE_PRESENT | PAGE_RW;
+        page_tables[t][i] = phys | PAGE_PRESENT | PAGE_RW | user_bit;
+        if (user) page_directory[t] |= 0x4; // x86：PDE U/S 与 PTE 相与，须同步
         __asm__ volatile("invlpg (%0)" :: "r"(virt) : "memory");
         return 0;
     }
@@ -66,12 +68,12 @@ int vmm_map_page(uint32_t virt, uint32_t phys) {
             return -1;
         }
         for (int j = 0; j < 1024; j++) pt[j] = 0;
-        page_directory[t] = ((uint32_t)pt) | PAGE_PRESENT | PAGE_RW;
+        page_directory[t] = ((uint32_t)pt) | PAGE_PRESENT | PAGE_RW | user_bit;
         // PDE 变更需刷新 TLB：重载 CR3
         __asm__ volatile("mov %0, %%cr3" :: "r"(page_directory));
     }
     uint32_t* pt = (uint32_t*)(page_directory[t] & 0xFFFFF000);
-    pt[i] = phys | PAGE_PRESENT | PAGE_RW;
+    pt[i] = phys | PAGE_PRESENT | PAGE_RW | user_bit;
     __asm__ volatile("invlpg (%0)" :: "r"(virt) : "memory");
     return 0;
 }

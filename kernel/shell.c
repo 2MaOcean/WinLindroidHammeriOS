@@ -7,6 +7,7 @@
 #include "pmm.h"
 #include "idt.h"
 #include "syscall.h"
+#include "user.h"
 #include "types.h"
 
 // 交互式 Shell（串口）。所有权限判断走内核全局权限状态与 VFS 属主模型。
@@ -206,10 +207,11 @@ void shell_run(void) {
             console_puts("  echo <text> [> file | >> file] | cat <file> | rm <path>\n");
             console_puts("  perm <restricted|user|admin|root>   # demo level switch\n");
             console_puts("  input <serial|keyboard|both>        # input source\n");
+            console_puts("  user                                # run Ring3 demo program\n");
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.4.7-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.0-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -307,6 +309,13 @@ void shell_run(void) {
             }
         }
         else if (streq(cmd, "echo")) cmd_echo(args);
+
+        // ---------- 用户态演示 ----------
+        else if (streq(cmd, "user")) {
+            // 加载内置用户程序到 0x00400000 并进入 Ring3；
+            // 用户程序打印后 SYS_EXIT 往返回 shell
+            user_start();
+        }
 
         // ---------- 权限演示 ----------
         else if (streq(cmd, "input")) {
