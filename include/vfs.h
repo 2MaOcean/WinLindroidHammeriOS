@@ -6,13 +6,29 @@
 #define VFS_FILE 0
 #define VFS_DIR  1
 #define VFS_MAX_NAME 32
+#define VFS_BLOCK_SIZE 512 // RAMFS 文件数据块大小
+
+// 统一返回码（shell 据此输出精确错误并决定是否记审计）
+#define VFS_OK      0
+#define VFS_EINVAL -1 // 参数/路径不存在/类型错误
+#define VFS_EEXIST -2 // 目标已存在
+#define VFS_ENOCAP -3 // 缺少 CAP_FILESYSTEM
+#define VFS_EOWNER -4 // 权限等级低于节点属主
+#define VFS_ENOMEM -5 // 内核内存不足
+
+// 文件数据块：512B 数据 + 链指针；append O(1)，不再整文件重分配
+typedef struct fs_block {
+    struct fs_block* next;
+    uint32_t used; // 本块有效字节数
+    char data[VFS_BLOCK_SIZE];
+} fs_block_t;
 
 typedef struct fs_node {
     char name[VFS_MAX_NAME];
     uint32_t flags;       // VFS_FILE / VFS_DIR
-    uint32_t size;        // 文件大小（字节）
-    void* data;           // 文件内容（RAMFS：kmalloc 缓冲）
-    uint32_t owner;       // 创建者最低权限等级（写入/删除需要 >= owner）
+    uint32_t size;        // 文件总大小（字节）
+    fs_block_t* data;     // 数据块链（目录为 0）
+    uint32_t owner;       // 属主权限等级（写入/删除需要 >= owner）
 
     struct fs_node* parent;
     struct fs_node* first_child;
@@ -26,19 +42,19 @@ fs_node_t* vfs_get_root(void);
 // 仅支持逐级下行（不支持 ".."）。
 fs_node_t* vfs_resolve(const char* path);
 fs_node_t* vfs_find_in_dir(fs_node_t* dir, const char* name);
-// 在指定目录下创建节点；权限不足返回 0（ denied 由调用方区分）
-fs_node_t* vfs_create_in(fs_node_t* dir, const char* name, uint32_t flags);
-fs_node_t* vfs_create(const char* path, uint32_t flags);
-int vfs_delete(const char* path); // 0=成功 -1=拒绝或失败
+// 在指定目录下创建节点；返回 VFS_OK 或负错误码，*out 带出新节点
+int vfs_create_in(fs_node_t* dir, const char* name, uint32_t flags, fs_node_t** out);
+int vfs_create(const char* path, uint32_t flags, fs_node_t** out);
+int vfs_delete(const char* path); // VFS_OK 或错误码
 
 int vfs_write(fs_node_t* node, const char* data, uint32_t len);   // 覆盖
-int vfs_append(fs_node_t* node, const char* data, uint32_t len);  // 追加
-int vfs_read(fs_node_t* node, char* buf, uint32_t buflen);        // 从头读；返回读取字节数
-// 从 offset 读，供 cat 分块循环读取大文件；返回拷贝字节数（0=到文件尾）
+int vfs_append(fs_node_t* node, const char* data, uint32_t len);  // O(1) 追加
+int vfs_read(fs_node_t* node, char* buf, uint32_t buflen);        // 从头读；返回拷贝字节数
+// 从 offset 读；返回拷贝字节数（0=到文件尾，负=错误）
 int vfs_read_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen);
 
 void vfs_list(const char* path);          // ls [path]
-int  vfs_set_cwd(const char* path);       // cd；0=成功
+int  vfs_set_cwd(const char* path);       // cd；VFS_OK 或错误码
 fs_node_t* vfs_get_cwd(void);
 uint32_t vfs_get_cwd_path(char* buf, uint32_t buflen); // pwd；返回长度
 

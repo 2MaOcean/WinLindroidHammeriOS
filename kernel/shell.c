@@ -53,10 +53,48 @@ static void split_cmd(char* line, char** cmd, char** args) {
     *args = p;
 }
 
+// 把权限类拒绝写入审计日志
+static void audit_denied(const char* op, const char* path) {
+    char rec[96];
+    int p = 0;
+    const char* pre = "[AUDIT] DENIED ";
+    const char* s = pre;
+    while (*s && p < 90) rec[p++] = *s++;
+    s = op;
+    while (*s && p < 90) rec[p++] = *s++;
+    if (p < 90) rec[p++] = ' ';
+    s = path;
+    while (*s && p < 90) rec[p++] = *s++;
+    s = " by ";
+    while (*s && p < 90) rec[p++] = *s++;
+    s = perm_level_name(perm_get_level());
+    while (*s && p < 90) rec[p++] = *s++;
+    rec[p] = '\0';
+    perm_audit_log(rec);
+}
+
+// 按 VFS 返回码输出精确错误；权限类拒绝同时写审计
+static void fs_error(const char* cmd, int rc, const char* path) {
+    switch (rc) {
+    case VFS_EEXIST:
+        console_puts(cmd); console_puts(": already exists\n"); break;
+    case VFS_ENOCAP:
+        console_puts(cmd); console_puts(": permission denied (no filesystem capability)\n");
+        audit_denied(cmd, path); break;
+    case VFS_EOWNER:
+        console_puts(cmd); console_puts(": permission denied (level below owner)\n");
+        audit_denied(cmd, path); break;
+    case VFS_ENOMEM:
+        console_puts(cmd); console_puts(": out of kernel memory\n"); break;
+    default:
+        console_puts(cmd); console_puts(": bad path or wrong type\n"); break;
+    }
+}
+
 static void cmd_echo(char* args) {
     // 语法: echo <text>            打印
-    //       echo <text> > file     写入(覆盖)
-    //       echo <text> >> file    追加
+    //       echo <text> > file     写入(覆盖,自动补换行)
+    //       echo <text> >> file    追加(自动补换行)
     int redirect = 0; // 0 无 1 覆盖 2 追加
     char* fptr = 0;
     for (char* p = args; *p; p++) {
@@ -75,18 +113,29 @@ static void cmd_echo(char* args) {
     }
     fptr = trim(fptr);
     if (!*fptr) { console_puts("echo: missing target file\n"); return; }
-    if (perm_get_level() < PERM_USER) { console_puts("echo: Permission denied\n"); return; }
+    if (perm_get_level() < PERM_USER) {
+        console_puts("echo: permission denied (Restricted has no fs capability)\n");
+        audit_denied("echo", fptr);
+        return;
+    }
+
+    // POSIX echo 语义：输出自带换行，写文件时文本尾自动补 '\n'
+    char line[128];
+    int tl = klen(text);
+    if (tl > (int)sizeof(line) - 2) tl = (int)sizeof(line) - 2;
+    for (int i = 0; i < tl; i++) line[i] = text[i];
+    line[tl++] = '\n';
 
     fs_node_t* f = vfs_resolve(fptr);
     if (!f) {
-        f = vfs_create(fptr, VFS_FILE);
-        if (!f) { console_puts("echo: cannot create file (permission or bad path)\n"); return; }
+        int rc = vfs_create(fptr, VFS_FILE, &f);
+        if (rc != VFS_OK) { fs_error("echo", rc, fptr); return; }
     }
-    int r = (redirect == 2) ? vfs_append(f, text, klen(text))
-                            : vfs_write(f, text, klen(text));
-    if (r != 0) { console_puts("echo: Permission denied\n"); return; }
+    int r = (redirect == 2) ? vfs_append(f, line, (uint32_t)tl)
+                            : vfs_write(f, line, (uint32_t)tl);
+    if (r != VFS_OK) { fs_error("echo", r, fptr); return; }
     console_puts(redirect == 2 ? "Appended " : "Wrote ");
-    console_put_dec((redirect == 2) ? (uint32_t)klen(text) : f->size);
+    console_put_dec((uint32_t)tl);
     console_puts(" bytes -> ");
     console_puts(fptr);
     console_puts("\n");
@@ -139,7 +188,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.3.1-beta (P2) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.3.2-beta (P2) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -179,13 +228,19 @@ void shell_run(void) {
         }
         else if (streq(cmd, "mkdir")) {
             if (!*args) console_puts("usage: mkdir <path>\n");
-            else if (vfs_create(args, VFS_DIR)) console_puts("Directory created.\n");
-            else console_puts("mkdir: failed (exists, bad path or permission denied)\n");
+            else {
+                int rc = vfs_create(args, VFS_DIR, 0);
+                if (rc == VFS_OK) console_puts("Directory created.\n");
+                else fs_error("mkdir", rc, args);
+            }
         }
         else if (streq(cmd, "touch")) {
             if (!*args) console_puts("usage: touch <path>\n");
-            else if (vfs_create(args, VFS_FILE)) console_puts("File created.\n");
-            else console_puts("touch: failed (exists, bad path or permission denied)\n");
+            else {
+                int rc = vfs_create(args, VFS_FILE, 0);
+                if (rc == VFS_OK) console_puts("File created.\n");
+                else fs_error("touch", rc, args);
+            }
         }
         else if (streq(cmd, "cat")) {
             if (!*args) { console_puts("usage: cat <file>\n"); continue; }
@@ -207,18 +262,22 @@ void shell_run(void) {
         }
         else if (streq(cmd, "rm")) {
             if (!*args) console_puts("usage: rm <path>\n");
-            else if (vfs_delete(args) == 0) console_puts("Removed.\n");
-            else console_puts("rm: failed (not found, permission denied or non-empty dir)\n");
+            else {
+                int rc = vfs_delete(args);
+                if (rc == VFS_OK) console_puts("Removed.\n");
+                else fs_error("rm", rc, args);
+            }
         }
         else if (streq(cmd, "echo")) cmd_echo(args);
 
         // ---------- 权限演示 ----------
         else if (streq(cmd, "input")) {
-            // 语法: input <serial|keyboard|both>  切换输入源，避免双份字符
+            // 语法: input <serial|keyboard|both>  切换输入源，避免双份字符。
+            // 注意：keyboard 模式下串口仅保留"按回车恢复"的紧急通道。
             if (streq(args, "serial")) { input_set_source(INPUT_SRC_SERIAL); console_puts("Input source: serial only.\n"); }
-            else if (streq(args, "keyboard")) { input_set_source(INPUT_SRC_KEYBOARD); console_puts("Input source: PS/2 keyboard only.\n"); }
+            else if (streq(args, "keyboard")) { input_set_source(INPUT_SRC_KEYBOARD); console_puts("Input source: PS/2 keyboard only. (Serial emergency channel active: press Enter on serial to switch back to both)\n"); }
             else if (streq(args, "both")) { input_set_source(INPUT_SRC_BOTH); console_puts("Input source: serial + keyboard.\n"); }
-            else console_puts("usage: input <serial|keyboard|both>\n");
+            else console_puts("usage: input <serial|keyboard|both>  (keyboard mode: serial Enter restores both)\n");
         }
         else if (streq(cmd, "perm")) {
             // 语法: perm <restricted|user|admin|root>
@@ -245,10 +304,9 @@ void shell_run(void) {
             }
         }
         else if (streq(cmd, "enter-restricted")) {
-            if (perm_command_allowed(perm_get_level(), cmd)) {
-                perm_set_level(PERM_RESTRICTED);
-                console_puts("Now in Restricted sandbox mode (capabilities: none).\n");
-            } else console_puts("[ERROR] Permission denied.\n");
+            // 降权无门槛：任何等级都可以进入 Restricted 沙盒
+            perm_set_level(PERM_RESTRICTED);
+            console_puts("Now in Restricted sandbox mode (capabilities: none, file writes blocked).\n");
         }
 
         else console_puts("Unknown command. Type 'help'.\n");

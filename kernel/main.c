@@ -9,7 +9,7 @@
 #include "vfs.h"
 #include "types.h"
 
-#define WLH_VERSION "v0.3.1-beta (P2)"
+#define WLH_VERSION "v0.3.2-beta (P2)"
 
 // 内核入口：GRUB 通过 Multiboot2 跳入 _start 后调用到这里
 void kernel_main(uint32_t magic, uint32_t mb_info) {

@@ -1,7 +1,7 @@
 # WinLindroidHammeriOS
 
 > 一个从零开始的自主操作系统项目（非 Linux/BSD 发行版、非套壳）。
-> 当前版本：**v0.3.1-beta（P2 阶段）** — 32 位 x86 可启动内核 + 内存管理 + RAMFS + 五级权限模型。
+> 当前版本：**v0.3.2-beta（P2 阶段）** — 32 位 x86 可启动内核 + 内存管理 + RAMFS + 五级权限模型。
 
 > 注意：此项目由 AI 生成，人类负责方向、测试与验收。
 
@@ -14,12 +14,14 @@
   - v0.3 修复 v0.2 缺陷：旧版从 1MB 起分配，而内核恰好加载在 1MB，堆初始化会踩进内核代码段
 - **虚拟内存（VMM）**：开启分页，低 1GB 恒等映射；提供 `vmm_map_page` 动态映射接口
 - **内核堆**：first-fit 空闲链表分配器，用满自动向 PMM 追加页（4 字节对齐 + 空闲块合并）
-- **文件系统**：RAMFS（内存盘）——目录树、文件内容读写、绝对/相对路径、`cd/pwd/rm/echo >/>>/cat`
+- **文件系统**：RAMFS（内存盘）——目录树、块链存储（追加 O(1)）、绝对/相对路径、`cd/pwd/rm/echo >/>>/cat`；`echo` 写入自动补换行（POSIX echo 语义）
 - **五级权限**：SuperRoot / Root / Admin / User / Restricted（内核全局状态）
   - Capability 细粒度授权（camera/mic/location/fs/net/usb/hotswap 位）
   - VFS 属主模型：写入/删除要求权限等级 ≥ 节点属主（/system 属 Root，/home/user 属 User）
   - SuperRoot 解锁需口令（源码仅存 CRC32，错误尝试进审计日志）
-  - 审计日志：权限变更与拒绝事件环形记录，`audit` 命令查看
+  - `/system` 目录仅 Root 及以上可写（属主模型）；Admin 可写其余全部
+  - 降权无门槛：`enter-restricted` 任何等级可进入
+  - 审计日志：权限变更 + 文件操作的权限类拒绝，`audit` 命令查看
 - **系统调用**：int 0x80 门（Ring3 可触发）；已注册 SYS_PUTCHAR / SYS_GETCHAR / SYS_UPTIME
 - **CI**：push 自动构建并上传 ISO artifact；打 `v*` tag 自动构建并发布 GitHub Release（附 SHA256）
 
@@ -50,7 +52,7 @@ help  ver  whoami  clear  uptime  meminfo  audit
 ls [path]  cd <path>  pwd  mkdir <path>  touch <path>
 echo <text> [> file | >> file]  cat <file>  rm <path>
 perm <restricted|user|admin|root>      # 演示等级切换
-input <serial|keyboard|both>           # 输入源开关（默认串口）
+input <serial|keyboard|both>           # 输入源开关（默认串口；keyboard 模式下串口按回车可恢复）
 ```
 
 隐藏命令：`unlock-superroot <passcode>`（口令认证）、`enter-restricted`。

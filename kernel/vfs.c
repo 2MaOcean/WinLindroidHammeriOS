@@ -2,9 +2,12 @@
 #include "heap.h"
 #include "console.h"
 
-// RAMFS：内存文件系统（内核重启即失，本阶段仅作 VFS 骨架载体）
-// v0.3 新增：文件内容读写、路径解析（绝对/相对）、cd/pwd、
-//           节点属主权限（写入/删除需权限等级 >= 节点属主）。
+// RAMFS：内存文件系统（内核重启即失）。
+// v0.3.2 重构：文件数据改为 512B 块链——
+//   旧版 append 需整文件 realloc（50 次追加 = 50 次大块搬移 + 堆碎片，
+//   是大文件 cat 异常的最可疑根因）；现在追加只写尾块，O(1)。
+// 错误细分：VFS_EEXIST / VFS_ENOCAP / VFS_EOWNER / VFS_ENOMEM / VFS_EINVAL，
+// 由 shell 输出精确原因并决定是否写审计日志。
 
 static fs_node_t* root = 0;
 static fs_node_t* cwd = 0;
@@ -47,6 +50,29 @@ static void attach(fs_node_t* dir, fs_node_t* n) {
     fs_node_t* t = dir->first_child;
     while (t->next_sibling) t = t->next_sibling;
     t->next_sibling = n;
+}
+
+// 释放整条数据块链
+static void free_blocks(fs_block_t* b) {
+    while (b) {
+        fs_block_t* next = b->next;
+        kfree(b);
+        b = next;
+    }
+}
+
+// 从块链上分配一个新块
+static fs_block_t* alloc_block(void) {
+    fs_block_t* b = (fs_block_t*)kmalloc(sizeof(fs_block_t));
+    if (b) { b->next = 0; b->used = 0; }
+    return b;
+}
+
+// 取文件最后一个数据块（append 用）
+static fs_block_t* last_block(fs_block_t* b) {
+    if (!b) return 0;
+    while (b->next) b = b->next;
+    return b;
 }
 
 void vfs_init(void) {
@@ -110,28 +136,25 @@ fs_node_t* vfs_resolve(const char* path) {
     return node;
 }
 
-fs_node_t* vfs_create_in(fs_node_t* dir, const char* name, uint32_t flags) {
-    if (!dir || dir->flags != VFS_DIR) return 0;
-    if (k_strlen(name) >= VFS_MAX_NAME) return 0;              // 名字过长
-    if (vfs_find_in_dir(dir, name)) return 0;                  // 已存在
-    if (!perm_has_cap(CAP_FILESYSTEM)) return 0;               // 无文件系统 capability
-    if (perm_get_level() < dir->owner) return 0;               // 低于目录属主，拒绝
+int vfs_create_in(fs_node_t* dir, const char* name, uint32_t flags, fs_node_t** out) {
+    if (out) *out = 0;
+    if (!dir || dir->flags != VFS_DIR) return VFS_EINVAL;
+    if (k_strlen(name) >= VFS_MAX_NAME) return VFS_EINVAL;      // 名字过长
+    if (vfs_find_in_dir(dir, name)) return VFS_EEXIST;          // 已存在
+    if (!perm_has_cap(CAP_FILESYSTEM)) return VFS_ENOCAP;       // 无文件系统 capability
+    if (perm_get_level() < dir->owner) return VFS_EOWNER;       // 低于目录属主
 
     fs_node_t* n = new_node(name, flags);
-    if (!n) return 0;
+    if (!n) return VFS_ENOMEM;
     n->parent = dir;
-    if (!dir->first_child) {
-        dir->first_child = n;
-    } else {
-        fs_node_t* t = dir->first_child;
-        while (t->next_sibling) t = t->next_sibling;
-        t->next_sibling = n;
-    }
-    return n;
+    attach(dir, n);
+    if (out) *out = n;
+    return VFS_OK;
 }
 
 // 拆出父目录路径与最后一段名字，然后在父目录下创建
-fs_node_t* vfs_create(const char* path, uint32_t flags) {
+int vfs_create(const char* path, uint32_t flags, fs_node_t** out) {
+    if (out) *out = 0;
     char buf[PATH_MAX];
     k_strcpy(buf, path, PATH_MAX);
     int len = k_strlen(buf);
@@ -154,58 +177,87 @@ fs_node_t* vfs_create(const char* path, uint32_t flags) {
     }
 
     fs_node_t* parent = (*parent_path) ? vfs_resolve(parent_path) : cwd;
-    if (!parent) return 0;
-    return vfs_create_in(parent, name, flags);
+    if (!parent) return VFS_EINVAL; // 父路径不存在
+    return vfs_create_in(parent, name, flags, out);
 }
 
 int vfs_delete(const char* path) {
     fs_node_t* node = vfs_resolve(path);
-    if (!node || node == root) return -1;
-    if (!perm_has_cap(CAP_FILESYSTEM)) return -1;
-    if (perm_get_level() < node->owner) return -1;             // 低于属主，拒绝
-    if (node->flags == VFS_DIR && node->first_child) return -1; // 目录非空
+    if (!node || node == root) return VFS_EINVAL;
+    if (!perm_has_cap(CAP_FILESYSTEM)) return VFS_ENOCAP;
+    if (perm_get_level() < node->owner) return VFS_EOWNER;      // 低于属主
+    if (node->flags == VFS_DIR && node->first_child) return VFS_EINVAL; // 目录非空
 
     // 从父链表摘除
     fs_node_t* parent = node->parent;
-    if (!parent) return -1;
+    if (!parent) return VFS_EINVAL;
     if (parent->first_child == node) {
         parent->first_child = node->next_sibling;
     } else {
         fs_node_t* prev = parent->first_child;
         while (prev && prev->next_sibling != node) prev = prev->next_sibling;
-        if (!prev) return -1;
+        if (!prev) return VFS_EINVAL;
         prev->next_sibling = node->next_sibling;
     }
     if (node == cwd) cwd = parent; // 不能留在已删除目录里
-    if (node->flags == VFS_FILE && node->data) kfree(node->data);
+    if (node->flags == VFS_FILE && node->data) free_blocks(node->data);
     kfree(node);
-    return 0;
+    return VFS_OK;
 }
 
 int vfs_write(fs_node_t* node, const char* data, uint32_t len) {
-    if (!node || node->flags != VFS_FILE) return -1;
-    if (!perm_has_cap(CAP_FILESYSTEM)) return -1;
-    if (perm_get_level() < node->owner) return -1;
-    if (node->data) kfree(node->data);
-    node->data = kmalloc(len ? len : 1);
-    if (!node->data) { node->size = 0; return -1; }
-    k_memcpy((char*)node->data, data, len);
-    node->size = len;
-    return 0;
+    if (!node || node->flags != VFS_FILE) return VFS_EINVAL;
+    if (!perm_has_cap(CAP_FILESYSTEM)) return VFS_ENOCAP;
+    if (perm_get_level() < node->owner) return VFS_EOWNER;
+
+    free_blocks(node->data);
+    node->data = 0;
+    node->size = 0;
+
+    uint32_t off = 0;
+    while (off < len) {
+        fs_block_t* b = alloc_block();
+        if (!b) return VFS_ENOMEM;
+        uint32_t n = len - off;
+        if (n > VFS_BLOCK_SIZE) n = VFS_BLOCK_SIZE;
+        k_memcpy(b->data, data + off, n);
+        b->used = n;
+        // 挂到链尾
+        if (!node->data) node->data = b;
+        else last_block(node->data)->next = b;
+        off += n;
+        node->size += n;
+    }
+    return VFS_OK;
 }
 
 int vfs_append(fs_node_t* node, const char* data, uint32_t len) {
-    if (!node || node->flags != VFS_FILE) return -1;
-    if (!perm_has_cap(CAP_FILESYSTEM)) return -1;
-    if (perm_get_level() < node->owner) return -1;
-    char* nb = (char*)kmalloc(node->size + len);
-    if (!nb) return -1;
-    if (node->data) k_memcpy(nb, (char*)node->data, node->size);
-    k_memcpy(nb + node->size, data, len);
-    if (node->data) kfree(node->data);
-    node->data = nb;
-    node->size += len;
-    return 0;
+    if (!node || node->flags != VFS_FILE) return VFS_EINVAL;
+    if (!perm_has_cap(CAP_FILESYSTEM)) return VFS_ENOCAP;
+    if (perm_get_level() < node->owner) return VFS_EOWNER;
+
+    uint32_t off = 0;
+    while (off < len) {
+        fs_block_t* tail = last_block(node->data);
+        uint32_t space = (tail && tail->used < VFS_BLOCK_SIZE)
+            ? VFS_BLOCK_SIZE - tail->used : 0;
+        if (space == 0) {
+            // 尾块满或无块：分配新块挂尾
+            fs_block_t* b = alloc_block();
+            if (!b) return VFS_ENOMEM;
+            if (!node->data) node->data = b;
+            else last_block(node->data)->next = b;
+            tail = b;
+            space = VFS_BLOCK_SIZE;
+        }
+        uint32_t n = len - off;
+        if (n > space) n = space;
+        k_memcpy(tail->data + tail->used, data + off, n);
+        tail->used += n;
+        node->size += n;
+        off += n;
+    }
+    return VFS_OK;
 }
 
 int vfs_read(fs_node_t* node, char* buf, uint32_t buflen) {
@@ -215,12 +267,30 @@ int vfs_read(fs_node_t* node, char* buf, uint32_t buflen) {
 int vfs_read_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen) {
     if (!node || node->flags != VFS_FILE || !buf || buflen == 0) return -1;
     if (offset >= node->size) return 0; // 到文件尾
-    uint32_t avail = node->size - offset;
-    uint32_t cap = buflen - 1;
-    uint32_t n = (avail < cap) ? avail : cap;
-    if (n && node->data) k_memcpy(buf, (char*)node->data + offset, n);
-    buf[n] = '\0';
-    return (int)n;
+    if (!node->data) return 0;
+
+    // 跳过 offset 所在块之前的块
+    uint32_t skip = offset / VFS_BLOCK_SIZE;
+    uint32_t in_off = offset % VFS_BLOCK_SIZE;
+    fs_block_t* b = node->data;
+    while (skip && b) { b = b->next; skip--; }
+    if (!b) return 0;
+
+    uint32_t copied = 0;
+    while (copied < buflen - 1 && b) {
+        if (in_off < b->used) {
+            uint32_t n = b->used - in_off;
+            uint32_t cap = (buflen - 1) - copied;
+            if (n > cap) n = cap;
+            k_memcpy(buf + copied, b->data + in_off, n);
+            copied += n;
+        }
+        in_off = 0;
+        if (copied >= buflen - 1) break;
+        b = b->next; // 已读完当前块有效数据则继续下一块
+    }
+    buf[copied] = '\0';
+    return (int)copied;
 }
 
 void vfs_list(const char* path) {
@@ -247,9 +317,9 @@ void vfs_list(const char* path) {
 
 int vfs_set_cwd(const char* path) {
     fs_node_t* node = vfs_resolve(path);
-    if (!node || node->flags != VFS_DIR) return -1;
+    if (!node || node->flags != VFS_DIR) return VFS_EINVAL;
     cwd = node;
-    return 0;
+    return VFS_OK;
 }
 
 // pwd：从 cwd 沿 parent 上溯收集名字再倒序输出

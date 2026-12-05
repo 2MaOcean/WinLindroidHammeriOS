@@ -38,10 +38,12 @@ int perm_command_is_hidden_from_help(const char* c) {
 }
 
 int perm_command_allowed(perm_level_t cur, const char* cmd) {
+    (void)cur; // 当前策略不按等级限制（口令/降权各有门槛）
     if (streq(cmd, "help")) return 1;
     // 解锁门槛是口令本身（perm_unlock_superroot 校验），不再按等级限制尝试
     if (streq(cmd, "unlock-superroot")) return 1;
-    if (streq(cmd, "enter-restricted")) return cur >= PERM_USER;
+    // 降权（进入 Restricted 沙盒）任何等级都允许
+    if (streq(cmd, "enter-restricted")) return 1;
     return 0;
 }
 

@@ -64,7 +64,17 @@ char console_getchar(void) {
 
 // 这个函数可以由中断或主循环调用
 void console_poll_input(void) {
-    if (!input_source_active(INPUT_SRC_SERIAL)) return; // 串口源被关闭时不采集
+    if (!input_source_active(INPUT_SRC_SERIAL)) {
+        // 键盘专属模式下的串口紧急通道：
+        // 在串口上按回车自动恢复"串口+键盘"双源，避免从串口永远失联。
+        char c = console_getchar();
+        if (c == '\r' || c == '\n') {
+            input_set_source(INPUT_SRC_BOTH);
+            console_puts("\n[INPUT] Serial Enter detected: input source switched back to both.\n");
+            input_push('\n'); // 让 shell 立即处理一次回车
+        }
+        return;
+    }
     char c = console_getchar();
     if (c != 0) {
         input_push(c); // 统一送入输入子系统
