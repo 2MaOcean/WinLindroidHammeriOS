@@ -122,11 +122,11 @@ static void cmd_echo(char* args) {
         } else {
             char* tok = p;
             // '>' 是分隔符：紧贴形式 echo a>b 也能正确切开（bash 同款）。
-            // 注意：停在 '>' 上时不能消费它——它是重定向的起点
-            //（v0.5.1 在此把 '>' 替换成 '\0' 吞掉，导致 a>b 退化为文本）
+            // token 长度用指针差计算——停在 '>' 上时**不写字节**，
+            //（v0.6.1 在此把 '>' 写成 '\0' 吞掉，导致 text 混入 ">b"）
             while (*p && *p != ' ' && *p != '>') p++;
+            int len = (int)(p - tok);
             if (*p == ' ') { *p = '\0'; p++; }
-            int len = klen(tok);
             if (len && tl < (int)sizeof(text) - 1) {
                 if (tl) text[tl++] = ' ';
                 for (int i = 0; i < len && tl < (int)sizeof(text) - 1; i++) text[tl++] = tok[i];
@@ -229,7 +229,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.6.1-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.6.2-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -375,26 +375,34 @@ void shell_run(void) {
                 else if (lba < 1000) { console_puts("atawrite: use lba >= 1000 (protect partition area)\n"); }
                 else if (!*text) { console_puts("atawrite: empty text\n"); }
                 else {
-                    static uint16_t wbuf[256];
-                    char* bytes = (char*)wbuf;
-                    int tlen = klen(text);
-                    if (tlen > 511) tlen = 511;
-                    for (int i = 0; i < 512; i++) bytes[i] = 0;
-                    for (int i = 0; i < tlen; i++) bytes[i] = text[i];
-                    int wr = ata_write_lba(lba, wbuf);
-                    if (wr != 0) { console_puts("atawrite: write error\n"); }
-                    else {
-                        static uint16_t rbuf[256];
-                        int rd = ata_read_lba(lba, rbuf);
-                        if (rd != 0 || k_memcmp((const char*)rbuf, bytes, tlen) != 0) {
-                            console_puts("atawrite: VERIFY MISMATCH\n");
-                        } else {
-                            console_puts("atawrite: wrote+verified ");
-                            console_put_dec((uint32_t)tlen);
-                            console_puts(" bytes at LBA ");
-                            console_put_dec(lba);
-                            console_puts("\n");
+                    uint16_t* wbuf = (uint16_t*)kmalloc(512);
+                    uint16_t* rbuf = (uint16_t*)kmalloc(512);
+                    if (!wbuf || !rbuf) {
+                        console_puts("atawrite: out of memory\n");
+                        if (wbuf) kfree(wbuf);
+                        if (rbuf) kfree(rbuf);
+                    } else {
+                        char* bytes = (char*)wbuf;
+                        int tlen = klen(text);
+                        if (tlen > 511) tlen = 511;
+                        for (int i = 0; i < 512; i++) bytes[i] = 0;
+                        for (int i = 0; i < tlen; i++) bytes[i] = text[i];
+                        int wr = ata_write_lba(lba, wbuf);
+                        if (wr != 0) { console_puts("atawrite: write error\n"); }
+                        else {
+                            int rd = ata_read_lba(lba, rbuf);
+                            if (rd != 0 || k_memcmp((const char*)rbuf, bytes, tlen) != 0) {
+                                console_puts("atawrite: VERIFY MISMATCH\n");
+                            } else {
+                                console_puts("atawrite: wrote+verified ");
+                                console_put_dec((uint32_t)tlen);
+                                console_puts(" bytes at LBA ");
+                                console_put_dec(lba);
+                                console_puts("\n");
+                            }
                         }
+                        kfree(wbuf);
+                        kfree(rbuf);
                     }
                 }
             }

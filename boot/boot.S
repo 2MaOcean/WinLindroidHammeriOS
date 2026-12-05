@@ -21,7 +21,7 @@ multiboot_header_start:
     .short 0
     .long 8
 multiboot_header_end:
-.section .bss
+.section .bss.bootstack,"aw",@nobits
 .align 16
 stack_bottom:
     .skip 16384

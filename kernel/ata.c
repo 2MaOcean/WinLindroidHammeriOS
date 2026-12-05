@@ -1,5 +1,6 @@
 #include "ata.h"
 #include "console.h"
+#include "heap.h"
 
 // ATA/ATAPI PIO 设备识别。
 // 通道基址：primary 0x1F0，secondary 0x170；驱动器 0=master 1=slave。
@@ -55,6 +56,9 @@ static void ata_read_words(uint16_t io, uint16_t* id) {
 static int ata_identify(uint16_t io, uint16_t ctrl, int drive, uint16_t* id) {
     outb_p(io + 6, (uint8_t)(0xA0 | (drive << 4))); // 选盘（LBA 位）
     ata_400ns(ctrl);
+    // 无设备时总线浮空：状态口读出 0xFF,直接跳过不发命令
+    //（实测发 IDENTIFY 到空通道会 GPF）
+    if (inb_p(io + 7) == 0xFF) return 2;
     outb_p(io + 7, 0xEC); // IDENTIFY DEVICE
     uint8_t st = inb_p(io + 7);
     if (st == 0) return 2; // 无设备
@@ -144,10 +148,11 @@ int ata_write_lba(uint32_t lba, const uint16_t* buf) {
 }
 
 void ata_dump_lba(uint32_t lba) {
-    static uint16_t buf[256];
+    uint16_t* buf = (uint16_t*)kmalloc(512); // 堆分配,不再用静态缓冲(防栈区冲突)
+    if (!buf) { console_puts("ataread: out of memory\n"); return; }
     int r = ata_read_lba(lba, buf);
-    if (r == -2) { console_puts("ataread: no ATA disk (try qemu -drive file=disk.img,format=raw,if=ide)\n"); return; }
-    if (r != 0) { console_puts("ataread: read error\n"); return; }
+    if (r == -2) { console_puts("ataread: no ATA disk (try qemu -drive file=disk.img,format=raw,if=ide)\n"); kfree(buf); return; }
+    if (r != 0) { console_puts("ataread: read error\n"); kfree(buf); return; }
     for (uint32_t i = 0; i < 256; i++) {
         if (i % 8 == 0) {
             console_puthex32(lba * 512 + i * 2);
@@ -158,4 +163,5 @@ void ata_dump_lba(uint32_t lba) {
         console_puts(" ");
         if (i % 8 == 0) console_puts("\n");
     }
+    kfree(buf);
 }
