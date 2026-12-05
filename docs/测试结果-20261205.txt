@@ -1,0 +1,106 @@
+WinLindroidHammeriOS v0.5.1-beta 测试结果
+==========================================
+测试环境: QEMU i386 (TCG) + bochs-display, 串口 TCP 等效 -serial stdio
+ISO: /sdcard/Download/DSH-Go/wlhios-v0.5.1.iso
+日期: 2026-12-05
+
+总判定: 13P / 4F / 2部分
+【P0 阻断】user 程序退出后内核 FATAL 停机, B4-B9 全部无法测。
+
+【A 图形回归】
+A1 P  深蓝底(16,16,24)浅灰字(200,200,200)控制台正常, 提示符正常。
+     (注: "铺满整行"的本版实测被 N1 输入截断回归挡住, 见下; v0.4.4
+      同测试 max_x=1276 正常, 本版 gfx 代码无变更, 修复 N1 后应复测)
+A2 P  clear 后整屏干净, 屏底 y=768~800 带 0 个非背景像素, 无回归。
+A3 P  clear 串口输出 \x1b[2J \x1b[3J \x1b[H, 终端回滚清除生效。
+A4 P  echo hello > /tmp/f.txt → Wrote 6 bytes → cat = hello。
+A5 F  紧贴重定向: 单字符 > 失败, >> 正常。证据:
+      echo a>b   → 屏幕输出 "a b" (> 被替换成空格当文本), 无 Wrote 行,
+                   cat b = file not found
+      echo ab>c  → 输出 "ab c", cat c = not found
+      echo x>>y  → Wrote 2 bytes -> y, cat y = x   ← 紧贴 >> 正常
+      echo a > d → Wrote 2 bytes (带空格对照正常)
+      修复建议: tokenize 后 echo 的重定向识别要同时匹配 ">" 与 ">>"
+      两种 token(当前疑似只匹配 ">>", 单 ">" 落入文本分支且被过滤)。
+      在词法层把 a>b / a>>b 切成 a,>,b / a,>>,b 后, echo 循环里对
+      ">" 与 ">>" 走同一重定向分支即可, 无需特判空格。
+A6 P  echo > /tmp/t.txt world → cat = world, 位置无关正常。
+A7 部分 55 行 echo line-NN >> /tmp/big.txt → cat 完整 55/55
+      (line-01~line-55), 滚动顺畅。
+      长行铺满验证被 N1 挡住(150 字符命令本身被截断, 见下)。
+A8 F  Tab 列对齐未实现: 串口路径 \t 字节被丢弃(echo a<TAB>b → "ab"),
+     键盘路径(sendkey tab)同样: Tab 无回显, 输出仍为 "ab"。
+     修复建议: 串口/键盘输入层把 0x09 存入行缓冲, 输出层 putchar
+     遇 \t 时把光标推进到下一个 8 的倍数列(列宽 = 8 字符),
+     RAMFS 写入时保留原字节。
+A9 部分 ver = "v0.5.0-beta (P3 userland) built Dec 5 2026 14:00:48"
+     —— v0.5.1.iso 的内核版本串仍是 v0.5.0(构建时间 14:00 UTC),
+     请确认是否漏 bump(若 v0.5.1 有代码变更, 版本串需同步)。
+     uptime/meminfo 正常。
+
+【B 用户态(Ring3)】
+B1 P  [USER] launching Ring3 program at 0x00400000 (stack 0xBFFFF000)...
+B2 P  "Hello from Ring 3 user mode!" 与
+     "int 0x80 works: PUTCHAR + EXIT" 两行都出现(串口确认)。
+B3 部分 [USER] program exited with code 0 打出, 但紧接着:
+     ┌──────────────────────────────────────────────┐
+     │ [FATAL] CPU Exception: Invalid Opcode        │
+     │ Error Code: 0x00000000                       │
+     │ EIP: 0x0015201E                              │
+     │ System Halted.                               │
+     └──────────────────────────────────────────────┘
+     内核停机。B4-B9 全部因此无法测。
+     定位: EIP 0x15201E = kernel_end(0x152000) + 0x1E, 已在内核
+     映像之外(page_directory 0x151000, 0x152000 起无内核内容),
+     即 SYS_EXIT 返回路径控制流跑飞, 不是正常异常处理路径。
+     修复方向(正式): int 0x80 的 SYS_EXIT 分支从用户态回到内核态
+     的栈帧构造/恢复不完整。CPU 经 TSS 从 ring3 切到 ring0 时在
+     新栈压入 (SS,ESP,EFLAGS,CS,EIP); 若 handler 用裸 ret 或
+     构造 iret 帧时漏了 SS:ESP 的保存恢复, 弹出的 EIP 就是垃圾,
+     正好落在内核末尾的空内存上。
+     建议: syscall 入口用全量现场保存(pusha/段寄存器/用户
+     SS:ESP), SYS_EXIT 恢复到 shell 的调用点或统一走 iret 回
+     用户态由 shell 检查退出码; FATAL handler 里加 dump
+     CS/EFLAGS/出错时栈顶 16 字, 一次复现即可看到坏帧来源。
+B4 F  (被 B3 停机阻断) shell 未恢复。
+B5 F  (被阻断) 第二次 user 无法执行, 页表重复映射副作用未验证。
+B6 未确证 (被阻断) 首次 user 的屏幕输出在停机前应已写入,
+     需修复后连同双输出一致性一起复测。
+B7 F  (被阻断) user echo 的 SYS_GETCHAR 交互无法测。
+B8 F  (被阻断) user badname 无法测。
+B9 F  (被阻断) 输入消费无法测。
+
+【C 压力与杂项】
+C1 P  UART stats: tx=6638 wait_events=0 hlts=0 input_drops=0
+     (input_drops 新字段正常, 数值合理)。
+C2 P  PMM total: 511 MB / free: 510 MB / used pages: 454
+     (静态页表缩小生效, v0.4.7 为 675)。
+C3 P  perm admin → touch /system/x → "touch: permission denied
+     (level below owner)"; audit 记录 "[AUDIT] DENIED touch
+     /system/x by Admin"。
+C4 P  unlock-superroot wlhios-2026 → whoami = Current level:
+     SuperRoot。
+C5 P  uptime 35 秒间隔双采样: 2634 ticks@26s → ~100Hz,
+     秒数差与墙钟一致, PIT 无跳变。
+
+【新发现(清单外)】
+N1 F  命令行输入缓冲回归: 约 127 字符处静默截断。证据:
+      echo + 96L  (命令 109 字符) → Wrote, 文件 97 bytes  正常
+      echo + 120L (命令 133 字符) → 回显在 ~127 字符处停止,
+                                    /tmp/w120.txt 未创建
+      v0.4.4 同测试 163 字符命令正常(max_x=1276)。
+      修复建议: 行输入缓冲恢复到 ≥256 字节; 截断时给出可见提示
+      (如回显 '\a' 或 "[line too long]"), 不要静默丢字符。
+N2 部分 A1/A7 的"文字铺满整行(pitch 1280)"本版无法端到端复测
+      (长行命令先被 N1 截断), 修复 N1 后一并复测。
+
+【修复优先级建议】
+P0  B3 SYS_EXIT FATAL(阻断整个 B 系列)
+P1  A5 单 > 紧贴重定向 + N1 输入缓冲 127 截断回归
+P2  A8 Tab 列对齐 + A9 版本串 bump(v0.5.1 显示 v0.5.0)
+复测项: N2 铺满整行, B4-B9 全部, B5 连跑两次, B6 双输出同步。
+
+【已通过无需再动的部分】
+图形链路(fb tag→宽容解析→映射→控制台)、clear 全家桶(2J/3J/H、
+屏底带)、位置无关重定向、55 行滚动、audit 权限链、SuperRoot、
+PIT 100Hz、input_drops 统计、页表内存优化(675→454 页)。
