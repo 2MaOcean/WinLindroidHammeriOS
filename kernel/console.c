@@ -78,8 +78,13 @@ void console_flush(void) {
 void console_init(void) { serial_init(); }
 
 void console_clear(void) {
-    gfx_clear();               // 屏幕：清 framebuffer + 光标复位
-    console_puts("\033[2J\033[H"); // 串口：ANSI 清屏
+    // 安全清屏语义：两侧都让旧内容不可再看——
+    // 屏幕：gfx_clear 覆写整个 framebuffer（含 EDID 协商裕量行），
+    //       旧内容被背景色物理覆盖，不可恢复
+    // 串口：\033[2J 清可视区 + \033[3J 清宿主终端回滚缓冲
+    //       （没有 3J 的话，向上翻终端历史仍能看到清屏前内容）
+    gfx_clear();
+    console_puts("\033[2J\033[3J\033[H");
 }
 
 // 双路输出：串口（脚本/调试）+ framebuffer 屏幕（正常使用）。
