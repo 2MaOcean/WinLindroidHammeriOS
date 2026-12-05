@@ -21,8 +21,7 @@ build:
 build/%.o: kernel/%.c | build
 >$(CC) $(CFLAGS) -c $< -o $@
 
-# user.c 内嵌用户程序二进制（生成头必须先于编译产出）
-build/user.o: build/userprog_bin.h
+# user.c 内嵌用户程序二进制（生成头必须先于编译产出；依赖在下方双程序规则处声明）
 
 # 内核汇编入口
 build/%.asm.o: boot/%.asm | build
