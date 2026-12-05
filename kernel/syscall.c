@@ -24,6 +24,15 @@ void syscall_handler(registers_t* regs) {
         user_exit_return(regs);
         regs->eax = 0;
         break;
+    case SYS_WRITE: {
+        // ebx=用户缓冲，ecx=长度；控制台输出（fb+串口）
+        const char* buf = (const char*)regs->ebx;
+        uint32_t n = regs->ecx;
+        if (!buf || n > 4096) { regs->eax = (uint32_t)-1; break; }
+        for (uint32_t i = 0; i < n; i++) console_putc(buf[i]);
+        regs->eax = n;
+        break;
+    }
     default:
         regs->eax = (uint32_t)-1; // ENOSYS
         break;

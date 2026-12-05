@@ -32,14 +32,23 @@ build/%.o: boot/%.S | build
 >$(CC) -m32 -c $< -o $@
 
 # Ring3 用户程序：汇编 → 链接到 0x400000 → 裸二进制 → C 数组头
-build/userprog.bin: user/hello.S | build
+build/hello.bin: user/hello.S | build
 >$(NASM) -f elf32 -o build/hello_asm.o user/hello.S
 >$(LD) -m elf_i386 -Ttext=0x00400000 --oformat binary -o $@ build/hello_asm.o
 
-build/userprog_bin.h: build/userprog.bin
->python3 tools/bin2h.py build/userprog.bin > $@
+build/echo.bin: user/echo.S | build
+>$(NASM) -f elf32 -o build/echo_asm.o user/echo.S
+>$(LD) -m elf_i386 -Ttext=0x00400000 --oformat binary -o $@ build/echo_asm.o
 
-build/wlhios-kernel.elf: $(OBJS) linker.ld build/userprog_bin.h
+build/hello_bin.h: build/hello.bin
+>python3 tools/bin2h.py build/hello.bin hello_bin > $@
+
+build/echo_bin.h: build/echo.bin
+>python3 tools/bin2h.py build/echo.bin echo_bin > $@
+
+build/user.o: build/hello_bin.h build/echo_bin.h
+
+build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h
 >$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 iso: build/wlhios-kernel.elf

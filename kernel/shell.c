@@ -211,7 +211,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.0-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.1-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -312,9 +312,8 @@ void shell_run(void) {
 
         // ---------- 用户态演示 ----------
         else if (streq(cmd, "user")) {
-            // 加载内置用户程序到 0x00400000 并进入 Ring3；
-            // 用户程序打印后 SYS_EXIT 往返回 shell
-            user_start();
+            // user [hello|echo]：加载内置 Ring3 程序并进入用户态
+            user_start(args);
         }
 
         // ---------- 权限演示 ----------
