@@ -1,5 +1,7 @@
 #include "console.h"
 #include "input.h"
+#include "gfx.h"
+// gfx_putc 在 fb 未激活时为空操作（gfx.c 内部判断），console 直接转发即可
 
 #define SERIAL_PORT 0x3F8
 
@@ -75,11 +77,18 @@ void console_flush(void) {
 
 void console_init(void) { serial_init(); }
 
-void console_clear(void) { console_puts("\033[2J\033[H"); }
+void console_clear(void) {
+    gfx_clear();               // 屏幕：清 framebuffer + 光标复位
+    console_puts("\033[2J\033[H"); // 串口：ANSI 清屏
+}
 
+// 双路输出：串口（脚本/调试）+ framebuffer 屏幕（正常使用）。
+// gfx_ready() 之前只走串口（gfx 初始化本身也要打印状态）。
 void console_putc(char c) {
     if (c == '\n') serial_putc('\r');
     serial_putc(c);
+    if (c == '\n') gfx_putc('\n');
+    gfx_putc(c);
 }
 
 void console_puts(const char* s) { while (*s) console_putc(*s++); }

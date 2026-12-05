@@ -5,6 +5,20 @@
 #define MULTIBOOT2_BOOTLOADER_MAGIC 0x36d76289
 #define MULTIBOOT_TAG_TYPE_END        0
 #define MULTIBOOT_TAG_TYPE_MMAP       6
+#define MULTIBOOT_TAG_TYPE_FRAMEBUFFER 8
+
+// framebuffer tag（type=8）：bootloader 预设的图形模式信息
+struct multiboot_tag_framebuffer {
+    uint32_t type;
+    uint32_t size;
+    uint64_t framebuffer_addr;   // 线性 framebuffer 物理地址
+    uint32_t framebuffer_pitch;  // 每行字节数
+    uint32_t framebuffer_width;
+    uint32_t framebuffer_height;
+    uint8_t  framebuffer_bpp;
+    uint8_t  framebuffer_type;   // 1 = direct RGB
+    uint8_t  color_info[6];      // RGB 位偏移/掩码（type=1 时前 3 对有效）
+};
 
 struct multiboot_tag {
     uint32_t type;

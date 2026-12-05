@@ -5,7 +5,9 @@
 static char buffer[INPUT_BUF_SIZE];
 static volatile int head = 0;
 static volatile int tail = 0;
-static int source = INPUT_SRC_SERIAL; // 默认仅串口
+// 图形模式后默认双源：PS/2 键盘（正常使用）+ 串口（脚本自动化）。
+// 两路同时有输入会双份字符，可用 `input serial|keyboard` 收窄。
+static int source = INPUT_SRC_BOTH;
 
 void input_set_source(int src_flags) {
     if (src_flags >= 0 && src_flags <= INPUT_SRC_BOTH) source = src_flags;

@@ -9,7 +9,8 @@
 
 - **启动**：i386 Multiboot2 + GRUB，BIOS/ Legacy 启动；GRUB 菜单 3 秒超时
 - **中断体系**：GDT / IDT（256 项）/ PIC 重映射 / PIT 100Hz 时钟；CPU 异常捕获（页故障会打印 CR2 故障地址）
-- **控制台**：串口 COM1（115200）输出与输入；PS/2 键盘驱动（US 布局 + Shift）；统一输入环形缓冲
+- **控制台（双输出）**：VBE framebuffer 1024x768x32 图形控制台（8x16 位图字体、光标、滚动、清屏）+ 串口 COM1（115200，脚本自动化）；内容一致，fb 不可用时自动回落串口
+- **输入**：PS/2 键盘（US 布局 + Shift）与串口默认双源可用；`input` 命令可切换
 - **物理内存管理（PMM）**：解析 Multiboot2 内存映射，精确保留 BIOS 区、内核映像、multiboot 信息区；位图分配器
   - v0.3 修复 v0.2 缺陷：旧版从 1MB 起分配，而内核恰好加载在 1MB，堆初始化会踩进内核代码段
 - **虚拟内存（VMM）**：开启分页，低 1GB 恒等映射；提供 `vmm_map_page` 动态映射接口
@@ -40,10 +41,11 @@
 **QEMU（推荐）**：
 
 ```bash
-qemu-system-i386 -cdrom wlhios.iso -serial stdio -display none -monitor none
+qemu-system-i386 -cdrom wlhios.iso -serial stdio -monitor none
+# 屏幕窗口直接显示控制台；-serial stdio 供脚本自动化（可去掉）
 ```
 
-**UTM / VirtualBox**：挂载 ISO 启动，控制台在**串口终端（Serial，COM1 115200）**，不在图形窗口。
+**UTM / VirtualBox / Vectras**：挂载 ISO 启动即可——**VM 窗口就是控制台**，直接用键盘打字；串口终端仍可用（内容同步显示）。
 
 ## Shell 命令
 

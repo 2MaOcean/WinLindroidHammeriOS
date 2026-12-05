@@ -43,8 +43,25 @@ int vmm_map_page(uint32_t virt, uint32_t phys) {
     if (phys & (PAGE_SIZE - 1)) return -1; // 物理页必须 4KB 对齐
     uint32_t t = virt / 0x400000;          // 4MB 目录项
     uint32_t i = (virt % 0x400000) / 0x1000;
-    if (t >= TABLE_COUNT) return -1;
-    page_tables[t][i] = phys | PAGE_PRESENT | PAGE_RW;
+    if (t >= 1024) return -1;
+    if (t < TABLE_COUNT) {
+        // 静态区（低 1GB）：直接写预建页表
+        page_tables[t][i] = phys | PAGE_PRESENT | PAGE_RW;
+        __asm__ volatile("invlpg (%0)" :: "r"(virt) : "memory");
+        return 0;
+    }
+    // 静态区之外（如 0xFD000000 的 VBE framebuffer）：
+    // 从 PMM 动态分配一张页表挂到目录，页表本身清零后填映射
+    if (!(page_directory[t] & PAGE_PRESENT)) {
+        uint32_t* pt = (uint32_t*)pmm_alloc_page();
+        if (!pt) return -1;
+        for (int j = 0; j < 1024; j++) pt[j] = 0;
+        page_directory[t] = ((uint32_t)pt) | PAGE_PRESENT | PAGE_RW;
+        // PDE 变更需刷新 TLB：重载 CR3
+        __asm__ volatile("mov %0, %%cr3" :: "r"(page_directory));
+    }
+    uint32_t* pt = (uint32_t*)(page_directory[t] & 0xFFFFF000);
+    pt[i] = phys | PAGE_PRESENT | PAGE_RW;
     __asm__ volatile("invlpg (%0)" :: "r"(virt) : "memory");
     return 0;
 }

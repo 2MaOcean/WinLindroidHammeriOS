@@ -7,9 +7,10 @@
 #include "vmm.h"
 #include "heap.h"
 #include "vfs.h"
+#include "gfx.h"
 #include "types.h"
 
-#define WLH_VERSION "v0.3.4-beta (P2)"
+#define WLH_VERSION "v0.4.0-beta (P3 graphics)"
 
 // 内核入口：GRUB 通过 Multiboot2 跳入 _start 后调用到这里
 void kernel_main(uint32_t magic, uint32_t mb_info) {
@@ -24,9 +25,14 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
 
     gdt_init();
     pmm_init(mb_info);   // 解析 mmap，精确保留内核/保留区
-    vmm_init();          // 开启分页，1:1 映射低 64MB
+    vmm_init();          // 开启分页，1:1 映射低 1GB
     heap_init();
     vfs_init();          // RAMFS + 预置 /home/user /system /tmp
+
+    if (gfx_init(mb_info) == 0) {
+        console_puts("[GFX] Framebuffer console active on screen.\n");
+        console_puts("[GFX] Serial (COM1) remains active for scripting.\n");
+    }
 
     pic_init();
     idt_init();          // 异常 + PIT/键盘中断 + int 0x80 系统调用门

@@ -9,6 +9,14 @@ multiboot_header_start:
     .short 0
     .short 0
     .long 8
+    /* framebuffer tag：请求 1024x768x32 图形模式（GRUB 在 BIOS 上走 VBE） */
+    .align 8
+    .short 5        /* type = MULTIBOOT_TAG_TYPE_FRAMEBUFFER */
+    .short 0        /* flags = 0（不需要调色板） */
+    .long 12        /* tag size */
+    .long 1024      /* width */
+    .long 768       /* height */
+    .long 32        /* bpp */
 multiboot_header_end:
 .section .bss
 .align 16

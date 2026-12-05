@@ -190,7 +190,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.3.4-beta (P2) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.4.0-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
