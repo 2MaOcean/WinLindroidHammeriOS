@@ -223,7 +223,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.5-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.6-beta (P3 sched groundwork) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");

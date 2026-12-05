@@ -1,6 +1,7 @@
 #include "idt.h"
 #include "console.h"
 #include "syscall.h"
+#include "proc.h"
 
 struct idt_entry { uint16_t base_low; uint16_t sel; uint8_t always0; uint8_t flags; uint16_t base_high; } __attribute__((packed));
 struct idt_ptr { uint16_t limit; uint32_t base; } __attribute__((packed));
@@ -101,6 +102,7 @@ void idt_handler(registers_t *regs) {
 
     if (regs->int_no == 32) {
         g_timer_ticks++; // PIT 时钟
+        proc_schedule_tick(); // 抢占调度挂钩（单任务时快速返回）
     }
     else if (regs->int_no == 33) { keyboard_interrupt_handler(); }
     else if (regs->int_no == 128) { syscall_handler(regs); }

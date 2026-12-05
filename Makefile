@@ -9,7 +9,7 @@ LDFLAGS := -m elf_i386 -T linker.ld
 # 自动收集 kernel/ 下的 C 源文件，新增 .c 无需改 Makefile
 CSRC := $(wildcard kernel/*.c)
 COBJ := $(patsubst kernel/%.c,build/%.o,$(CSRC))
-AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o build/enter_user.asm.o
+AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o build/enter_user.asm.o build/switch_task.asm.o
 OBJS := $(AOBJ) $(COBJ)
 
 all: build/wlhios-kernel.elf

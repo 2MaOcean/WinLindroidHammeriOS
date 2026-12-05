@@ -29,7 +29,13 @@ typedef struct {
 int proc_spawn_user(const char* name);
 // ps 输出：表内所有非 UNUSED 槽位
 void proc_list(void);
-// 下一轮调度器接口占位（PIT 抢占将使用）
+// 当前运行任务（无任务返回 0）
 const proc_t* proc_current(void);
+
+// 抢占调度基础设施（本版仅挂接，未激活多任务）：
+// PIT 每次 tick 调用；可运行任务 < 2 时立即返回（单任务零开销路径）
+void proc_schedule_tick(void);
+// 协作式让出：切到下一个 RUNNABLE 任务（当前仅单任务，直接返回）
+void task_yield(void);
 
 #endif
