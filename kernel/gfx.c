@@ -203,12 +203,21 @@ static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
         console_puts("[GFX] unsupported framebuffer type, serial-only.\n");
         return -1;
     }
+    if (bpp != 32) {
+        console_puts("[GFX] only 32bpp supported, serial-only.\n");
+        return -1;
+    }
     rp = color_info[0]; rs = color_info[1];
     gp = color_info[2]; gs = color_info[3];
     bp = color_info[4]; bs = color_info[5];
-    if (!rs || !gs || !bs || bpp != 32) {
-        console_puts("[GFX] only 32bpp direct RGB/BGR supported, serial-only.\n");
-        return -1;
+    if (!rs || !gs || !bs) {
+        // GRUB BIOS/VBE 路径的已知怪癖：color_info 错位填充（red 槽里是
+        // RsvdMaskSize=0）。32bpp 下 x86 VBE 唯一现实布局是 B@0/G@8/R@16，
+        // 固定假设之（真机 BIOS 同修；UEFI GOP 数据正确走上面正常分支）。
+        console_puts("[GFX] color_info misfilled (GRUB VBE quirk), assuming B@0/G@8/R@16\n");
+        rp = 16; rs = 8;
+        gp = 8;  gs = 8;
+        bp = 0;  bs = 8;
     }
 
     uint32_t fb_bytes = fb_pitch * fb_h;
