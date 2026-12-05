@@ -223,7 +223,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.6-beta (P3 sched groundwork) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.7-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -277,6 +277,7 @@ void shell_run(void) {
         }
         else if (streq(cmd, "mkdir")) {
             if (!*args) console_puts("usage: mkdir <path>\n");
+            else if (klen(args) >= VFS_MAX_NAME * 2) console_puts("mkdir: path too long\n");
             else {
                 int rc = vfs_create(args, VFS_DIR, 0);
                 if (rc == VFS_OK) console_puts("Directory created.\n");
@@ -285,6 +286,7 @@ void shell_run(void) {
         }
         else if (streq(cmd, "touch")) {
             if (!*args) console_puts("usage: touch <path>\n");
+            else if (klen(args) >= VFS_MAX_NAME * 2) console_puts("touch: path too long\n");
             else {
                 int rc = vfs_create(args, VFS_FILE, 0);
                 if (rc == VFS_OK) console_puts("File created.\n");
