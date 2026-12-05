@@ -1,0 +1,111 @@
+WinLindroidHammeriOS v0.6.1-beta 测试结果
+==========================================
+测试环境: QEMU i386 (TCG) + bochs-display, 串口 TCP 等效 -serial stdio
+ISO: test/wlhios-v0.6.1.iso (已按流程移入 test/, 测后删除)
+日期: 2026-12-06
+
+★ 5 分钟快测路径判定
+  1) user → F (仍 FATAL 停机, 但形态已变, 见 B3)
+  2) echo a>b → 部分 F (重定向触发+Wrote 行+文件创建都好了,
+     但写入内容错: cat b = "a>b", 应为 "a", 见 A5)
+  3) 150 字符长命令 → 部分 P (不再 127 截断, 命令完整执行并产生
+     Wrote 行; 但写入文件内容 111 字节 ≠ 预期 151, 疑似与 A5 同源
+     的 text/文件名分割 bug, 见 N1)
+  4) Tab → P (串口路径: 回显含真实 \t, echo 输出 a\tb, 终端对齐;
+     键盘路径本轮因内核中途停机未测到, 下轮补)
+
+总判定: 14P / 2F / 2部分
+【P0 阻断】两个新 FATAL(ata 枚举 + user 退出), B4-B10 与 C7/C8 被阻断。
+
+【A 图形回归】
+A1 P  深蓝底(16,16,24)浅灰字(200,200,200)控制台正常。
+A2 P  clear 后整屏干净, 屏底 768-800 带 0 非背景像素。
+A3 P  clear 输出 \x1b[2J \x1b[3J \x1b[H, 回滚清除正常。
+A4 P  echo hello > /tmp/f.txt → Wrote 6 bytes → cat = hello。
+A5 部分 重定向触发了(Wrote 行有, 文件创建), 但 text 提取错误:
+      echo a>b  → Wrote 4 bytes -> b, cat b = "a>b" (> 和文件名
+      混进了文本, 应只写 "a")
+      echo x>>y → 正常 (Wrote 2 bytes, cat y = x)
+      修复建议: echo 解析出重定向 token 后, text 应只取重定向
+      token 之前的部分并去掉尾空格(当前疑似把整段 args 原样
+      当 text, 只把最后一个 token 当文件名)。
+A6 P  echo > /tmp/t.txt world → cat = world。
+A7 P  55 行 echo line-NN >> /tmp/big.txt → cat 完整 55/55
+      (line-01~line-55), 滚动顺畅。
+A8 P  Tab 修复确认: echo a<TAB>b 串口回显与输出均保留 \t
+      (a\tb), 终端按 8 列对齐。键盘路径(sendkey tab)未测到,
+      下轮复测。
+A9 P  ver = v0.6.1-beta (P3 ata) built Dec 5 2026 23:16:42
+      (版本串同步 ✓); meminfo 含 Heap pages ✓。
+
+【B 用户态(Ring3)】
+B1 P  [USER] launching Ring3 program at 0x00400000
+      (stack 0xBFFFF000)...
+B2 P  "Hello from Ring 3 user mode!" +
+      "int 0x80 works: PUTCHAR + EXIT" 两行出现。
+B3 F  [USER] program exited with code 0 打出后立刻:
+      [FATAL] CPU Exception: General Protection Fault
+      Error Code: 0x00000000
+      EIP: 0x00110F04
+      CS: 0x00000008  EFLAGS: 0x00000202
+      System Halted.
+      ★ 与 v0.5.1 对比: 异常从 Invalid Opcode@0x15201E(内核外)
+      变为 GPF@0x110F04 —— 0x110F04 在内核栈内存里
+      (stack_top=0x111000, 0x110F04 = 栈顶下方 252 字节)。
+      CPU 在栈上执行代码 = SYS_EXIT 返回路径弹出/跳转的地址
+      被栈上数据污染。栈 dump 里可见 "0x2F656D6F" 即 ASCII
+      "ome/"(cwd 字符串 "/home" 的片段), 实锤栈内容混入控制流。
+B4-B10 F  全部被 B3 停机阻断(B5 连跑/B6 双输出/B7 GETCHAR/
+      B8 badname/B9 输入消费/B10 ps 均未测到)。
+
+【C 压力与杂项】
+C1 P  UART stats: tx=7200 wait_events=0 hlts=0 input_drops=0。
+C2 P  PMM total 511 MB / free 510 MB / used 440 pages / Heap 1。
+C3 P  perm admin → touch /system/x → denied; audit 记
+      "[AUDIT] DENIED touch /system/x by Admin"。
+C4 P  unlock-superroot wlhios-2026 → Current level: SuperRoot。
+C5 P  uptime 35s 双采样: 4232 → 7845 ticks, delta=3613 ≈ 36s×100Hz,
+      PIT 稳定无跳变。
+C6 F  ata 命令无盘/有盘都在同一位置 GPF 停机:
+      [ATA] primary   master:
+      [FATAL] CPU Exception: General Protection Fault
+      Error Code: 0x00000172
+      EIP: 0x0010030E
+      反汇编定位: 0x10030D out dx,al (al=0xEC, IDENTIFY DEVICE)
+                 0x10030E in al,dx  ← GPF, dx=状态端口
+      栈 dump 含 0x1F0/0x1F7/0x3F6(ATA 端口)与 0x00106000。
+      修复建议: ①IDENTIFY 前先读状态端口, 值为 0xFF(无设备)
+      时直接跳过该通道并打印 no device, 不要发命令;
+      ②每步 in/out 后检查 status 的 ERR/DF 位再继续。
+C7 F  (被 C6 阻断, ataread 0 未测到)。
+C8 F  (被 C6 阻断, atawrite/回读/lba0 拒写均未测到)。
+
+【新发现(清单外)——建议优先查这个】
+N1 ★根因线索: 链接布局 bug —— 内核符号表实锤:
+      buf.0 (512 字节, ATA 缓冲) 地址 = 0x111000
+      stack_top (内核栈顶)   地址 = 0x111000
+      两者同址! ATA 的 512B 静态缓冲与内核栈完全重叠:
+      - ata 枚举/ataread 写 buf 时直接砸掉栈上的返回地址
+        → ata GPF(C6);
+      - user 退出的坏 EIP(0x110F04)也正落在栈区(B3),
+        v0.5.1 的坏 EIP(0x15201E)同样是当时内核末尾区域。
+      修复建议(正式): 链接脚本里把 stack_top 定义为 .bss 末尾
+      向上对齐(≥16 字节), 并给栈预留独立 ≥4KB 空间, 确保任何
+      静态缓冲(buf.0 等)不落入 [stack_top-栈深, stack_top) 区间;
+      或者 ATA 缓冲改从内核 heap 分配。修好后 B3/C6 大概率
+      同步消失(建议先修这里再单测 user 与 ata)。
+N2 部分 150 字符长命令不再 127 截断(快测 3), 但写入内容
+      111 字节 ≠ 151 预期, 与 A5 的 text 分割 bug 同源,
+      修复 A5 后复测 ls /tmp/w.txt 的字节数即可确认。
+
+【修复优先级建议】
+P0  N1 链接布局(buf.0 与 stack_top 同址)——大概率同时治愈
+    B3 与 C6 两个 FATAL
+P0  C6 ata 无盘 0xFF 检测(与 N1 修复后需复测确认)
+P1  A5 echo text 提取(> 和文件名混入文本)
+P2  复测: B4-B10 全量、C7/C8 有盘流程、A8 键盘路径、N2 长行字节数
+
+【已通过无需再动的部分】
+图形链路全绿(A1-A4/A6/A7/A9)、clear 全家桶(2J/3J/H+屏底带)、
+Tab 保留(串口)、audit 权限链、SuperRoot、PIT 100Hz、
+input_drops=0、页表继续优化(454→440 页)、版本串同步(v0.6.1)。
