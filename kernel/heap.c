@@ -23,9 +23,16 @@ static int heap_grow(void) {
     uint8_t* page = (uint8_t*)pmm_alloc_page();
     if (!page) return -1;
     if ((uint32_t)page >= VMM_LINEAR_LIMIT) {
-        // 超出已映射窗口：退回并放弃（本迭代线性空间封顶 64MB）
+        // 超出 1:1 映射窗口（1GB）：退回并放弃
         pmm_free_page(page);
         return -1;
+    }
+    // 静态 1:1 只预建 128MB；之外的页按需动态建立 1:1 映射
+    if ((uint32_t)page >= VMM_STATIC_MAP_BYTES) {
+        if (vmm_map_page((uint32_t)page, (uint32_t)page) != 0) {
+            pmm_free_page(page);
+            return -1;
+        }
     }
     block_header_t* b = (block_header_t*)page;
     b->size = PAGE_SIZE - BLOCK_SIZE;

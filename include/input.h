@@ -11,6 +11,7 @@
 void input_set_source(int src_flags);
 int  input_get_source(void);
 int  input_source_active(int src_flag);
+uint32_t input_get_drops(void); // 环满丢弃计数
 
 void input_push(char c);
 char input_getchar(void);

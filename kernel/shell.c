@@ -208,7 +208,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.4.4-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.4.5-beta (P3 graphics) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -249,6 +249,8 @@ void shell_run(void) {
             console_put_dec(waits);
             console_puts(" hlts=");
             console_put_dec(hlts);
+            console_puts(" input_drops=");
+            console_put_dec(input_get_drops());
             console_puts("\n");
         }
 

@@ -210,24 +210,30 @@ int vfs_write(fs_node_t* node, const char* data, uint32_t len) {
     if (!perm_has_cap(CAP_FILESYSTEM)) return VFS_ENOCAP;
     if (perm_get_level() < node->owner) return VFS_EOWNER;
 
-    free_blocks(node->data);
-    node->data = 0;
-    node->size = 0;
+    // 原子写：先完整构建新块链，成功后才替换旧链。
+    // 旧实现先 free 旧数据再逐块分配，中途 ENOMEM 会留下半损文件。
+    fs_block_t* newhead = 0;
+    fs_block_t* newtail = 0;
+    uint32_t newsz = 0;
 
     uint32_t off = 0;
     while (off < len) {
         fs_block_t* b = alloc_block();
-        if (!b) return VFS_ENOMEM;
+        if (!b) { free_blocks(newhead); return VFS_ENOMEM; }
         uint32_t n = len - off;
         if (n > VFS_BLOCK_SIZE) n = VFS_BLOCK_SIZE;
         k_memcpy(b->data, data + off, n);
         b->used = n;
-        // 挂到链尾
-        if (!node->data) node->data = b;
-        else last_block(node->data)->next = b;
+        if (!newhead) newhead = b;
+        else newtail->next = b;
+        newtail = b;
         off += n;
-        node->size += n;
+        newsz += n;
     }
+
+    free_blocks(node->data);
+    node->data = newhead;
+    node->size = newsz;
     return VFS_OK;
 }
 

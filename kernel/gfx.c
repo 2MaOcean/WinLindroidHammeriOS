@@ -27,6 +27,7 @@ static uint32_t  fg_color = 0xC8C8C8; // 逻辑色（0x00RRGGBB，绘制时转�
 static uint32_t  bg_color = 0x101018;
 static uint8_t   rp = 16, gp = 8, bp = 0;   // R/G/B 在 fb 像素中的位偏移（真机 EDID 常见 BGR）
 static uint8_t   rs = 8, gs = 8, bs = 8;    // R/G/B 位宽
+static uint32_t  fg_p = 0, bg_p = 0;         // 预计算的前景/背景像素值（避免每字符 128 次移位）
 static int       active = 0;
 
 // 逻辑色 0x00RRGGBB → fb 像素布局（按 tag color_info 的 position/size）
@@ -130,20 +131,23 @@ static void draw_char(uint32_t col, uint32_t row, char ch) {
         uint32_t* line = (uint32_t*)(fb + (base_y + y) * fb_pitch);
         unsigned char bits = g[y];
         for (uint32_t x = 0; x < 8; x++) {
-            line[base_x + x] = (bits & (0x80u >> x)) ? fg_pixel() : bg_pixel();
+            line[base_x + x] = (bits & (0x80u >> x)) ? fg_p : bg_p;
         }
     }
 }
 
 static void scroll_up(void) {
+    // 32 位字拷贝：pitch 与 fb 基址均 4 对齐（32bpp），line_bytes 亦 4 整除。
+    // 逐字节循环在 TCG 下是滚动卡顿主因，字拷贝快约 4 倍。
     uint32_t line_bytes = fb_pitch * 16;
-    uint8_t* dst = fb;
-    uint8_t* src = fb + line_bytes;
-    uint32_t n = line_bytes * (rows - 1);
-    for (uint32_t i = 0; i < n; i++) dst[i] = src[i]; // fb 是映射内存，逐字节搬
+    uint32_t* dst = (uint32_t*)fb;
+    const uint32_t* src = (const uint32_t*)(fb + line_bytes);
+    uint32_t n = line_bytes * (rows - 1) / 4;
+    for (uint32_t i = 0; i < n; i++) dst[i] = src[i];
+    uint32_t bgp = bg_p;
     for (uint32_t y = (rows - 1) * 16; y < rows * 16; y++) {
         uint32_t* line = (uint32_t*)(fb + y * fb_pitch);
-        k_memset32(line, bg_pixel(), fb_w);
+        k_memset32(line, bgp, fb_w);
     }
 }
 
@@ -152,6 +156,11 @@ void gfx_putc(char c) {
     if (c == '\n') { cx = 0; cy++; }
     else if (c == '\r') { cx = 0; }
     else if (c == '\b') { if (cx > 0) { cx--; draw_char(cx, cy, ' '); } }
+    else if (c == '\t') {
+        // 制表符：推进到下一个 8 列对齐位置
+        cx = (cx + 8u) & ~7u;
+        if (cx >= cols) { cx = 0; cy++; }
+    }
     else if (c >= ' ' && c <= '~') {
         draw_char(cx, cy, c);
         cx++;
@@ -177,6 +186,8 @@ void gfx_clear(void) {
 void gfx_set_color(uint32_t fg, uint32_t bg) {
     if (fg != 0xFFFFFFFFu) fg_color = fg & 0x00FFFFFF;
     if (bg != 0xFFFFFFFFu) bg_color = bg & 0x00FFFFFF;
+    fg_p = fg_pixel(); // 重新预计算
+    bg_p = bg_pixel();
 }
 
 int gfx_ready(void) { return active; }
@@ -250,6 +261,8 @@ static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
     cols = fb_w / 8;
     rows = fb_h / 16;
     cx = 0; cy = 0;
+    fg_p = fg_pixel(); // 布局确定后预计算像素
+    bg_p = bg_pixel();
     active = 1;
     gfx_clear();
     return 0;

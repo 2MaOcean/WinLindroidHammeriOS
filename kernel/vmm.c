@@ -5,12 +5,17 @@
 #define PAGE_PRESENT 0x1
 #define PAGE_RW      0x2
 
-// 页目录 + 256 张页表（静态 .bss 分配，落在 kernel_end 之前，
-// 由 PMM 的内核映像保留自动保护），覆盖低 1GB 的 1:1 映射。
+// 页目录 + 32 张静态页表（.bss 共 128KB，落在 kernel_end 之前，
+// 由 PMM 的内核映像保留自动保护），覆盖低 128MB 的 1:1 映射——
+// 内核自身、堆常用区都在此范围。
+// 128MB 之外的 1:1（如大内存机器的堆后段）与 1GB 之外的映射
+// （如 0xFD000000 的 framebuffer）按需走动态页表（PMM 分配页表），
+// 全 4GB 虚拟地址可达，且 .bss 不再恒占 1MB。
+#define STATIC_TABLES 32
 static uint32_t page_directory[1024] __attribute__((aligned(4096)));
-static uint32_t page_tables[256][1024] __attribute__((aligned(4096)));
+static uint32_t page_tables[STATIC_TABLES][1024] __attribute__((aligned(4096)));
 
-#define TABLE_COUNT (sizeof(page_tables) / sizeof(page_tables[0]))
+#define TABLE_COUNT STATIC_TABLES
 
 void vmm_init(void) {
     // 1. 清空页目录：读写位保留，其余未映射
@@ -49,11 +54,17 @@ int vmm_map_page(uint32_t virt, uint32_t phys) {
         return 0;
     }
     // 静态区之外（最高 4GB，如 0xFD000000 的 VBE framebuffer）：
-    // 从 PMM 动态分配一张页表挂到目录，页表本身清零后填映射
+    // 从 PMM 动态分配一张页表挂到目录，页表本身清零后填映射。
+    // 防御：页表自身必须落在 1:1 静态映射区内（<128MB），否则内核
+    // 无法清零它——PMM 顺序分配天然满足，仅作护栏。
     if (t >= 1024) return -1;
     if (!(page_directory[t] & PAGE_PRESENT)) {
         uint32_t* pt = (uint32_t*)pmm_alloc_page();
         if (!pt) return -1;
+        if ((uint32_t)pt >= (uint32_t)STATIC_TABLES * 0x400000u) {
+            pmm_free_page(pt);
+            return -1;
+        }
         for (int j = 0; j < 1024; j++) pt[j] = 0;
         page_directory[t] = ((uint32_t)pt) | PAGE_PRESENT | PAGE_RW;
         // PDE 变更需刷新 TLB：重载 CR3
