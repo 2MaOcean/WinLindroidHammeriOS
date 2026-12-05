@@ -137,6 +137,7 @@ static void cmd_echo(char* args) {
         return;
     }
     if (!fptr || !*fptr) { console_puts("echo: missing target file\n"); return; }
+    if (klen(fptr) >= VFS_MAX_NAME) { console_puts("echo: filename too long (max 31)\n"); return; }
     if (perm_get_level() < PERM_USER) {
         console_puts("echo: permission denied (Restricted has no fs capability)\n");
         audit_denied("echo", fptr);
@@ -223,7 +224,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.7-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.8-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
