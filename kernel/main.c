@@ -10,7 +10,7 @@
 #include "gfx.h"
 #include "types.h"
 
-#define WLH_VERSION "v0.4.0-beta (P3 graphics)"
+#define WLH_VERSION "v0.4.1-beta (P3 graphics)"
 
 // 内核入口：GRUB 通过 Multiboot2 跳入 _start 后调用到这里
 void kernel_main(uint32_t magic, uint32_t mb_info) {

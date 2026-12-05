@@ -6,12 +6,16 @@
 #include "font8x16.h"
 
 // 图形控制台（VBE framebuffer + 8x16 字体）。
-// framebuffer 通常位于 0xFD000000（qemu std VGA），超出静态 1:1 映射区，
-// 因此把它逐页映射到固定虚拟窗口 GFX_VFB_VIRT（动态页表）。
-// 字符渲染：每字符 8x16 像素格，滚动为整块 memmove 上移一行。
+// 两条取屏路径：
+//   1) bootloader 交接：Multiboot2 framebuffer tag（GRUB 预设模式）
+//   2) 内核直设：Bochs/QEMU std VGA 的 DISPI 寄存器（0x1CE/0x1CF）
+//      + PCI 枚举 1234:1111 拿 BAR0——不依赖 BIOS/GRUB 能否设模式
+// framebuffer 物理地址（通常 0xFD000000）超出静态 1:1 映射，
+// 逐页映射到虚拟窗口 GFX_VFB_VIRT（动态页表）。
+// 绘制全部按 tag/直设返回的实际 width/height/pitch/bpp，不假设分辨率。
 
 #define GFX_VFB_VIRT 0xC0000000u          // framebuffer 映射窗口起点
-#define GFX_MAX_FB_BYTES (8u * 1024 * 1024) // 最多映射 8MB（2048x1536x4 也够）
+#define GFX_MAX_FB_BYTES (16u * 1024 * 1024) // 最多映射 16MB
 
 static uint8_t*  fb = 0;      // 虚拟地址
 static uint32_t  fb_pitch = 0;
@@ -27,7 +31,79 @@ static void k_memset32(uint32_t* d, uint32_t v, uint32_t n) {
     while (n--) *d++ = v;
 }
 
-// 画一个 8x16 字符格
+// ---------- 端口工具 ----------
+static inline void outw_port(uint16_t port, uint16_t v) {
+    __asm__ volatile("outw %0, %1" :: "a"(v), "Nd"(port));
+}
+static inline uint16_t inw_port(uint16_t port) {
+    uint16_t r;
+    __asm__ volatile("inw %1, %0" : "=a"(r) : "Nd"(port));
+    return r;
+}
+static inline void outl_port(uint16_t port, uint32_t v) {
+    __asm__ volatile("outl %0, %1" :: "a"(v), "Nd"(port));
+}
+static inline uint32_t inl_port(uint16_t port) {
+    uint32_t r;
+    __asm__ volatile("inl %1, %0" : "=a"(r) : "Nd"(port));
+    return r;
+}
+
+// ---------- 路径 2：内核直设 Bochs DISPI ----------
+// PCI 配置空间读 32 位
+static uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t reg) {
+    uint32_t addr = 0x80000000u
+        | ((uint32_t)bus << 16) | ((uint32_t)dev << 11)
+        | ((uint32_t)fn << 8) | (reg & 0xFC);
+    outl_port(0xCF8, addr);
+    return inl_port(0xCFC);
+}
+
+// 枚举 PCI 找 QEMU VGA（1234:1111），返回 BAR0（LFB 物理地址）；找不到返回 0
+static uint32_t pci_find_vga_bar0(void) {
+    for (uint32_t bus = 0; bus < 256; bus++) {
+        for (uint8_t dev = 0; dev < 32; dev++) {
+            for (uint8_t fn = 0; fn < 8; fn++) {
+                uint32_t v = pci_read32(bus, dev, fn, 0x00);
+                if ((v & 0xFFFF) == 0xFFFF) { if (fn == 0) break; else continue; }
+                uint32_t dev_id = v >> 16;
+                if (v == 0x11111234u) { // vendor 1234, device 1111
+                    uint32_t bar0 = pci_read32(bus, dev, fn, 0x10);
+                    return bar0 & 0xFFFFFFF0u;
+                }
+                (void)dev_id;
+            }
+        }
+    }
+    return 0;
+}
+
+// Bochs DISPI 直设 1024x768x32；成功返回 0
+static int bochs_dispi_setup(uint32_t* out_fb, uint32_t* out_pitch) {
+    // 校验 DISPI 接口存在（VBE_DISPI_ID 应为 0xB0C5）
+    outw_port(0x1CE, 0x00);
+    if (inw_port(0x1CF) != 0xB0C5) return -1;
+
+    uint32_t bar0 = pci_find_vga_bar0();
+    if (!bar0) bar0 = 0xFD000000u; // qemu std VGA 默认 LFB（兜底）
+
+    const uint32_t W = 1024, H = 768, BPP = 32;
+    outw_port(0x1CE, 0x04); outw_port(0x1CF, 0x00);        // disable
+    outw_port(0x1CE, 0x01); outw_port(0x1CF, (uint16_t)W); // XRES
+    outw_port(0x1CE, 0x02); outw_port(0x1CF, (uint16_t)H); // YRES
+    outw_port(0x1CE, 0x03); outw_port(0x1CF, (uint16_t)BPP); // BPP
+    outw_port(0x1CE, 0x07); outw_port(0x1CF, (uint16_t)W); // VIRTUAL WIDTH
+    outw_port(0x1CE, 0x09); outw_port(0x1CF, 0x0000);      // X OFFSET
+    outw_port(0x1CE, 0x0A); outw_port(0x1CF, 0x0000);      // Y OFFSET
+    // enable：bit0 enable | bit6 LFB | bit7 no-clear
+    outw_port(0x1CE, 0x04); outw_port(0x1CF, 0x00C1);
+
+    *out_fb = bar0;
+    *out_pitch = W * 4;
+    return 0;
+}
+
+// ---------- 渲染 ----------
 static void draw_char(uint32_t col, uint32_t row, char ch) {
     uint32_t base_x = col * 8;
     uint32_t base_y = row * 16;
@@ -42,14 +118,12 @@ static void draw_char(uint32_t col, uint32_t row, char ch) {
     }
 }
 
-// 屏幕上移一行，清最后一行
 static void scroll_up(void) {
     uint32_t line_bytes = fb_pitch * 16;
     uint8_t* dst = fb;
     uint8_t* src = fb + line_bytes;
     uint32_t n = line_bytes * (rows - 1);
     for (uint32_t i = 0; i < n; i++) dst[i] = src[i]; // fb 是映射内存，逐字节搬
-    // 清最后一行
     for (uint32_t y = (rows - 1) * 16; y < rows * 16; y++) {
         uint32_t* line = (uint32_t*)(fb + y * fb_pitch);
         k_memset32(line, bg_color, fb_w);
@@ -66,7 +140,7 @@ void gfx_putc(char c) {
         cx++;
         if (cx >= cols) { cx = 0; cy++; }
     } else {
-        draw_char(cx, cy, '.'); // 不可见字符用占位点（诚实显示）
+        draw_char(cx, cy, '.');
         cx++;
         if (cx >= cols) { cx = 0; cy++; }
     }
@@ -91,9 +165,40 @@ int gfx_ready(void) { return active; }
 uint32_t gfx_width(void) { return fb_w; }
 uint32_t gfx_height(void) { return fb_h; }
 
+// 映射并激活；来自哪条路径仅作诊断输出
+static int gfx_activate(uint64_t phys, uint32_t w, uint32_t h, uint32_t pitch, uint32_t bits) {
+    fb_pitch = pitch;
+    fb_w = w;
+    fb_h = h;
+    bpp = bits;
+    uint32_t fb_bytes = fb_pitch * fb_h;
+    if (!phys || !fb_pitch || !fb_w || !fb_h || bpp != 32 || fb_bytes > GFX_MAX_FB_BYTES) {
+        console_puts("[GFX] framebuffer info invalid, serial-only mode.\n");
+        return -1;
+    }
+
+    // 逐页映射到虚拟窗口（动态页表；新 PDE 建立时已重载 CR3）
+    for (uint32_t off = 0; off < fb_bytes; off += PAGE_SIZE) {
+        if (vmm_map_page(GFX_VFB_VIRT + off, (uint32_t)(phys + off)) != 0) {
+            console_puts("[GFX] map failed, serial-only mode.\n");
+            return -1;
+        }
+    }
+    console_puts("[GFX] framebuffer mapped at 0xC0000000, clearing screen...\n");
+
+    fb = (uint8_t*)GFX_VFB_VIRT;
+    cols = fb_w / 8;
+    rows = fb_h / 16;
+    cx = 0; cy = 0;
+    active = 1;
+    gfx_clear();
+    return 0;
+}
+
 int gfx_init(uint32_t mbi_addr) {
     active = 0;
-    // 在 multiboot 信息里找 framebuffer tag
+
+    // 路径 1：bootloader 交接（Multiboot2 framebuffer tag）
     uint8_t* mbi = (uint8_t*)mbi_addr;
     struct multiboot_tag_framebuffer* tfb = 0;
     struct multiboot_tag* tag = (struct multiboot_tag*)(mbi + 8);
@@ -102,43 +207,38 @@ int gfx_init(uint32_t mbi_addr) {
             tfb = (struct multiboot_tag_framebuffer*)tag;
             break;
         }
-        tag = (struct multiboot_tag*)((uint8_t*)tag + ((tag->size + 7) & ~7));
-    }
-    if (!tfb) {
-        console_puts("[GFX] No framebuffer tag from bootloader, serial-only mode.\n");
-        return -1;
-    }
-    if (tfb->framebuffer_type != 1 || tfb->framebuffer_bpp != 32) {
-        console_puts("[GFX] Framebuffer not 32bpp RGB, serial-only mode.\n");
-        return -1;
+        tag = (struct multiboot_tag*)((uint8_t*)tag + ((tag->size + 7) & ~7)); // 按 size 跳（8 对齐）
     }
 
-    uint64_t phys = tfb->framebuffer_addr;
-    fb_pitch = tfb->framebuffer_pitch;
-    fb_w = tfb->framebuffer_width;
-    fb_h = tfb->framebuffer_height;
-    bpp = tfb->framebuffer_bpp;
-    uint32_t fb_bytes = fb_pitch * fb_h;
-    if (!phys || !fb_pitch || !fb_w || !fb_h || fb_bytes > GFX_MAX_FB_BYTES) {
-        console_puts("[GFX] Framebuffer info invalid, serial-only mode.\n");
-        return -1;
+    if (tfb && tfb->framebuffer_addr && tfb->framebuffer_type == 1) {
+        console_puts("[GFX] bootloader fb tag: addr=0x");
+        console_puthex32((uint32_t)tfb->framebuffer_addr);
+        console_puts(" ");
+        console_put_dec(tfb->framebuffer_width);
+        console_puts("x");
+        console_put_dec(tfb->framebuffer_height);
+        console_puts("x");
+        console_put_dec(tfb->framebuffer_bpp);
+        console_puts(" pitch=");
+        console_put_dec(tfb->framebuffer_pitch);
+        console_puts("\n");
+        if (gfx_activate(tfb->framebuffer_addr, tfb->framebuffer_width,
+                         tfb->framebuffer_height, tfb->framebuffer_pitch,
+                         tfb->framebuffer_bpp) == 0) return 0;
+    } else {
+        console_puts("[GFX] no usable framebuffer tag from bootloader.\n");
     }
 
-    // 逐页映射 framebuffer 到虚拟窗口（动态页表；PDE 建立时已重载 CR3）
-    for (uint32_t off = 0; off < fb_bytes; off += PAGE_SIZE) {
-        if (vmm_map_page(GFX_VFB_VIRT + off, (uint32_t)(phys + off)) != 0) {
-            console_puts("[GFX] Failed to map framebuffer, serial-only mode.\n");
-            return -1;
-        }
+    // 路径 2：内核直设 Bochs DISPI（不依赖 BIOS/GRUB 的模式设置能力）
+    console_puts("[GFX] trying direct Bochs DISPI setup...\n");
+    uint32_t bfb = 0, bpitch = 0;
+    if (bochs_dispi_setup(&bfb, &bpitch) == 0) {
+        console_puts("[GFX] DISPI ok, LFB=0x");
+        console_puthex32(bfb);
+        console_puts("\n");
+        if (gfx_activate(bfb, 1024, 768, bpitch, 32) == 0) return 0;
+    } else {
+        console_puts("[GFX] no Bochs DISPI interface, serial-only mode.\n");
     }
-
-    fb = (uint8_t*)GFX_VFB_VIRT;
-    cols = fb_w / 8;
-    rows = fb_h / 16;
-    cx = 0; cy = 0;
-    active = 1;
-
-    // 深蓝背景整屏铺底，打印激活信息（走双输出路径上屏）
-    gfx_clear();
-    return 0;
+    return -1;
 }
