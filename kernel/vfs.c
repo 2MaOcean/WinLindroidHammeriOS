@@ -2,10 +2,18 @@
 #include "heap.h"
 #include "console.h"
 
-static fs_node_t* root = 0;
-static fs_node_t* current_dir = 0;
+// RAMFS：内存文件系统（内核重启即失，本阶段仅作 VFS 骨架载体）
+// v0.3 新增：文件内容读写、路径解析（绝对/相对）、cd/pwd、
+//           节点属主权限（写入/删除需权限等级 >= 节点属主）。
 
-// 简易字符串拷贝与比较
+static fs_node_t* root = 0;
+static fs_node_t* cwd = 0;
+#define PATH_MAX 128
+
+// ---------- 小工具（内核无 libc） ----------
+static void k_memcpy(char* d, const char* s, uint32_t n) {
+    while (n--) *d++ = *s++;
+}
 static void k_strcpy(char* dest, const char* src, int max_len) {
     int i = 0;
     while (src[i] && i < max_len - 1) { dest[i] = src[i]; i++; }
@@ -15,23 +23,63 @@ static int k_streq(const char* a, const char* b) {
     while (*a && *b) { if (*a != *b) return 0; a++; b++; }
     return *a == *b;
 }
+static int k_strlen(const char* s) { int n = 0; while (s[n]) n++; return n; }
+
+// ---------- 内部 ----------
+static fs_node_t* new_node(const char* name, uint32_t flags) {
+    fs_node_t* n = (fs_node_t*)kmalloc(sizeof(fs_node_t));
+    if (!n) return 0;
+    k_strcpy(n->name, name, VFS_MAX_NAME);
+    n->flags = flags;
+    n->size = 0;
+    n->data = 0;
+    n->owner = perm_get_level();
+    n->parent = 0;
+    n->first_child = 0;
+    n->next_sibling = 0;
+    return n;
+}
+
+// 把节点挂到目录子链表尾（内核初始化专用，不做权限检查）
+static void attach(fs_node_t* dir, fs_node_t* n) {
+    n->parent = dir;
+    if (!dir->first_child) { dir->first_child = n; return; }
+    fs_node_t* t = dir->first_child;
+    while (t->next_sibling) t = t->next_sibling;
+    t->next_sibling = n;
+}
 
 void vfs_init(void) {
-    // 创建根目录 "/"
-    root = (fs_node_t*)kmalloc(sizeof(fs_node_t));
-    k_strcpy(root->name, "/", 32);
-    root->flags = VFS_DIR;
-    root->parent = 0;
-    root->first_child = 0;
-    root->next_sibling = 0;
-    current_dir = root;
-    console_puts("[VFS] RAMFS mounted at /\n");
+    // 预置目录树：直接挂链构建（内核自身初始化，绕过用户态权限检查）
+    root = new_node("/", VFS_DIR);
+    root->owner = PERM_ROOT;   // 根目录属 Root：普通用户不能在 / 下建文件
+
+    fs_node_t* home = new_node("home", VFS_DIR);
+    home->owner = PERM_ROOT;
+    attach(root, home);
+
+    fs_node_t* user = new_node("user", VFS_DIR);
+    user->owner = PERM_USER;   // /home/user 是 User 的家目录
+    attach(home, user);
+
+    fs_node_t* sys = new_node("system", VFS_DIR);
+    sys->owner = PERM_ROOT;
+    attach(root, sys);
+
+    fs_node_t* tmp = new_node("tmp", VFS_DIR);
+    tmp->owner = PERM_USER;
+    attach(root, tmp);
+
+    cwd = user; // 启动即落在 User 家目录
+    console_puts("[VFS] RAMFS mounted at / (home/user, system, tmp)\n");
 }
 
 fs_node_t* vfs_get_root(void) { return root; }
+fs_node_t* vfs_get_cwd(void) { return cwd; }
 
-fs_node_t* vfs_find(const char* name) {
-    fs_node_t* child = current_dir->first_child;
+fs_node_t* vfs_find_in_dir(fs_node_t* dir, const char* name) {
+    if (!dir || dir->flags != VFS_DIR) return 0;
+    fs_node_t* child = dir->first_child;
     while (child) {
         if (k_streq(child->name, name)) return child;
         child = child->next_sibling;
@@ -39,40 +87,181 @@ fs_node_t* vfs_find(const char* name) {
     return 0;
 }
 
-fs_node_t* vfs_create(const char* name, uint32_t flags) {
-    if (vfs_find(name)) return 0; // 已存在
+// 路径解析：'/' 开头为绝对路径，否则相对 cwd；仅支持逐级下行
+fs_node_t* vfs_resolve(const char* path) {
+    if (!path || !*path) return cwd;
+    fs_node_t* node = (*path == '/') ? root : cwd;
+    char token[VFS_MAX_NAME];
 
-    fs_node_t* new_node = (fs_node_t*)kmalloc(sizeof(fs_node_t));
-    k_strcpy(new_node->name, name, 32);
-    new_node->flags = flags;
-    new_node->size = 0;
-    new_node->data = 0;
-    new_node->parent = current_dir;
-    new_node->first_child = 0;
-    new_node->next_sibling = 0;
-
-    // 插入到当前目录的子节点链表
-    if (!current_dir->first_child) {
-        current_dir->first_child = new_node;
-    } else {
-        fs_node_t* temp = current_dir->first_child;
-        while (temp->next_sibling) temp = temp->next_sibling;
-        temp->next_sibling = new_node;
+    const char* p = path;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        int tlen = 0;
+        while (*p && *p != '/') {
+            if (tlen < VFS_MAX_NAME - 1) token[tlen++] = *p;
+            p++;
+        }
+        token[tlen] = '\0';
+        if (node->flags != VFS_DIR) return 0; // 中间路径必须是目录
+        node = vfs_find_in_dir(node, token);
+        if (!node) return 0;
     }
-    return new_node;
+    return node;
 }
 
-void vfs_list(void) {
-    fs_node_t* child = current_dir->first_child;
-    if (!child) {
-        console_puts("(empty directory)\n");
-        return;
+fs_node_t* vfs_create_in(fs_node_t* dir, const char* name, uint32_t flags) {
+    if (!dir || dir->flags != VFS_DIR) return 0;
+    if (k_strlen(name) >= VFS_MAX_NAME) return 0;              // 名字过长
+    if (vfs_find_in_dir(dir, name)) return 0;                  // 已存在
+    if (!perm_has_cap(CAP_FILESYSTEM)) return 0;               // 无文件系统 capability
+    if (perm_get_level() < dir->owner) return 0;               // 低于目录属主，拒绝
+
+    fs_node_t* n = new_node(name, flags);
+    if (!n) return 0;
+    n->parent = dir;
+    if (!dir->first_child) {
+        dir->first_child = n;
+    } else {
+        fs_node_t* t = dir->first_child;
+        while (t->next_sibling) t = t->next_sibling;
+        t->next_sibling = n;
     }
+    return n;
+}
+
+// 拆出父目录路径与最后一段名字，然后在父目录下创建
+fs_node_t* vfs_create(const char* path, uint32_t flags) {
+    char buf[PATH_MAX];
+    k_strcpy(buf, path, PATH_MAX);
+    int len = k_strlen(buf);
+    while (len > 1 && buf[len - 1] == '/') buf[--len] = '\0'; // 去尾部 '/'
+
+    // 找最后一个 '/'
+    int last = -1;
+    for (int i = 0; i < len; i++) if (buf[i] == '/') last = i;
+
+    char parent_path[PATH_MAX];
+    const char* name;
+    if (last < 0) {
+        parent_path[0] = '\0';
+        name = buf;
+    } else {
+        int plen = (last == 0) ? 1 : last; // "/name" 的父是 "/"
+        for (int i = 0; i < plen; i++) parent_path[i] = buf[i];
+        parent_path[plen] = '\0';
+        name = buf + last + 1;
+    }
+
+    fs_node_t* parent = (*parent_path) ? vfs_resolve(parent_path) : cwd;
+    if (!parent) return 0;
+    return vfs_create_in(parent, name, flags);
+}
+
+int vfs_delete(const char* path) {
+    fs_node_t* node = vfs_resolve(path);
+    if (!node || node == root) return -1;
+    if (!perm_has_cap(CAP_FILESYSTEM)) return -1;
+    if (perm_get_level() < node->owner) return -1;             // 低于属主，拒绝
+    if (node->flags == VFS_DIR && node->first_child) return -1; // 目录非空
+
+    // 从父链表摘除
+    fs_node_t* parent = node->parent;
+    if (!parent) return -1;
+    if (parent->first_child == node) {
+        parent->first_child = node->next_sibling;
+    } else {
+        fs_node_t* prev = parent->first_child;
+        while (prev && prev->next_sibling != node) prev = prev->next_sibling;
+        if (!prev) return -1;
+        prev->next_sibling = node->next_sibling;
+    }
+    if (node == cwd) cwd = parent; // 不能留在已删除目录里
+    if (node->flags == VFS_FILE && node->data) kfree(node->data);
+    kfree(node);
+    return 0;
+}
+
+int vfs_write(fs_node_t* node, const char* data, uint32_t len) {
+    if (!node || node->flags != VFS_FILE) return -1;
+    if (!perm_has_cap(CAP_FILESYSTEM)) return -1;
+    if (perm_get_level() < node->owner) return -1;
+    if (node->data) kfree(node->data);
+    node->data = kmalloc(len ? len : 1);
+    if (!node->data) { node->size = 0; return -1; }
+    k_memcpy((char*)node->data, data, len);
+    node->size = len;
+    return 0;
+}
+
+int vfs_append(fs_node_t* node, const char* data, uint32_t len) {
+    if (!node || node->flags != VFS_FILE) return -1;
+    if (!perm_has_cap(CAP_FILESYSTEM)) return -1;
+    if (perm_get_level() < node->owner) return -1;
+    char* nb = (char*)kmalloc(node->size + len);
+    if (!nb) return -1;
+    if (node->data) k_memcpy(nb, (char*)node->data, node->size);
+    k_memcpy(nb + node->size, data, len);
+    if (node->data) kfree(node->data);
+    node->data = nb;
+    node->size += len;
+    return 0;
+}
+
+int vfs_read(fs_node_t* node, char* buf, uint32_t buflen) {
+    if (!node || node->flags != VFS_FILE || !buf || buflen == 0) return -1;
+    uint32_t n = (node->size < buflen - 1) ? node->size : buflen - 1;
+    if (n && node->data) k_memcpy(buf, (char*)node->data, n);
+    buf[n] = '\0';
+    return (int)n;
+}
+
+void vfs_list(const char* path) {
+    fs_node_t* dir = (*path) ? vfs_resolve(path) : cwd;
+    if (!dir) { console_puts("ls: path not found\n"); return; }
+    if (dir->flags != VFS_DIR) { console_puts("ls: not a directory\n"); return; }
+    fs_node_t* child = dir->first_child;
+    if (!child) { console_puts("(empty directory)\n"); return; }
     while (child) {
         if (child->flags == VFS_DIR) console_puts("[DIR]  ");
         else console_puts("[FILE] ");
         console_puts(child->name);
+        if (child->flags == VFS_FILE) {
+            console_puts("  ");
+            console_put_dec(child->size);
+            console_puts(" bytes");
+        }
+        console_puts("  owner:");
+        console_puts(perm_level_name((perm_level_t)child->owner));
         console_puts("\n");
         child = child->next_sibling;
     }
+}
+
+int vfs_set_cwd(const char* path) {
+    fs_node_t* node = vfs_resolve(path);
+    if (!node || node->flags != VFS_DIR) return -1;
+    cwd = node;
+    return 0;
+}
+
+// pwd：从 cwd 沿 parent 上溯收集名字再倒序输出
+uint32_t vfs_get_cwd_path(char* buf, uint32_t buflen) {
+    if (!buf || buflen == 0) return 0;
+    const char* names[32];
+    int depth = 0;
+    fs_node_t* n = cwd;
+    while (n && n != root && depth < 32) {
+        names[depth++] = n->name;
+        n = n->parent;
+    }
+    uint32_t len = 0;
+    buf[len++] = '/';
+    for (int i = depth - 1; i >= 0 && len < buflen - 1; i--) {
+        const char* s = names[i];
+        while (*s && len < buflen - 1) buf[len++] = *s++;
+        if (i > 0 && len < buflen - 1) buf[len++] = '/';
+    }
+    buf[len] = '\0';
+    return len;
 }

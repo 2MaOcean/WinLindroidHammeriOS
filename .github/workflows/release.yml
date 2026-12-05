@@ -1,0 +1,35 @@
+name: release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gcc-multilib \
+            nasm grub-pc-bin grub-common xorriso mtools
+      - name: Build ISO
+        run: |
+          make iso
+          sha256sum build/wlhios.iso > build/wlhios.iso.sha256
+          echo "### Build info" > build/RELEASE_NOTES.md
+          echo "- Kernel: build/wlhios-kernel.elf ($(stat -c%s build/wlhios-kernel.elf) bytes)" >> build/RELEASE_NOTES.md
+          echo "- ISO: build/wlhios.iso ($(stat -c%s build/wlhios.iso) bytes)" >> build/RELEASE_NOTES.md
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            build/wlhios.iso build/wlhios.iso.sha256 build/RELEASE_NOTES.md \
+            --title "WinLindroidHammeriOS $GITHUB_REF_NAME" \
+            --notes "Automated build from tag $GITHUB_REF_NAME.
+
+          Boot with UTM / VirtualBox / QEMU (x86). The console is on **serial** (COM1, 115200): in QEMU use -serial stdio, in UTM open the Serial device."

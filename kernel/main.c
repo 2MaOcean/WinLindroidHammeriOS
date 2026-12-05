@@ -7,47 +7,31 @@
 #include "vmm.h"
 #include "heap.h"
 #include "vfs.h"
-#include "multiboot2.h"
 #include "types.h"
 
-void kernel_main(uint32_t magic, uint32_t mb_info) {
-    console_init(); 
-    console_puts("\nWinLindroidHammeriOS P2 Kernel\n");
-    console_puts("===============================\n");
+#define WLH_VERSION "v0.3.0-beta (P2)"
 
-    uint8_t* mbi = (uint8_t*)mb_info;
-    uint32_t mem_upper = 0;
-    struct multiboot_tag* tag = (struct multiboot_tag*)(mbi + 8);
-    while (tag->type != MULTIBOOT_TAG_TYPE_END) {
-        if (tag->type == MULTIBOOT_TAG_TYPE_MMAP) {
-            struct multiboot_tag_mmap* mmap = (struct multiboot_tag_mmap*)tag;
-            for (uint8_t* entry = (uint8_t*)mmap->entries; entry < (uint8_t*)mmap + mmap->size; entry += mmap->entry_size) {
-                struct multiboot_mmap_entry* e = (struct multiboot_mmap_entry*)entry;
-                if (e->type == MULTIBOOT_MEMORY_AVAILABLE && e->addr + e->len > mem_upper) mem_upper = e->addr + e->len;
-            }
-        }
-        tag = (struct multiboot_tag*)((uint8_t*)tag + ((tag->size + 7) & ~7));
+// 内核入口：GRUB 通过 Multiboot2 跳入 _start 后调用到这里
+void kernel_main(uint32_t magic, uint32_t mb_info) {
+    console_init();
+    console_puts("\nWinLindroidHammeriOS ");
+    console_puts(WLH_VERSION);
+    console_puts("\n===============================\n");
+
+    if (magic != 0x36d76289) {
+        console_puts("[WARN] Bad multiboot2 magic, boot info may be invalid.\n");
     }
 
     gdt_init();
-    pmm_init(mem_upper);
-    vmm_init();
-    
+    pmm_init(mb_info);   // 解析 mmap，精确保留内核/保留区
+    vmm_init();          // 开启分页，1:1 映射低 64MB
     heap_init();
-    vfs_init();
-
-    // 测试 kmalloc
-    char* test_str = (char*)kmalloc(32);
-    test_str[0] = 'O'; test_str[1] = 'K'; test_str[2] = '\0';
-    console_puts("[TEST] kmalloc string: ");
-    console_puts(test_str);
-    console_puts("\n");
-    kfree(test_str);
+    vfs_init();          // RAMFS + 预置 /home/user /system /tmp
 
     pic_init();
-    idt_init();
-    pit_init();
+    idt_init();          // 异常 + PIT/键盘中断 + int 0x80 系统调用门
+    pit_init();          // 100Hz 时钟
 
-    console_puts("\n[SYS] Kernel init complete.\n\n");
+    console_puts("\n[SYS] Kernel init complete. Type 'help' for commands.\n");
     shell_run();
 }

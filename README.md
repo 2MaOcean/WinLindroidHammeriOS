@@ -1,48 +1,103 @@
-##注意:此项目由AI生成
-AI太好用了你知道吗
 # WinLindroidHammeriOS
 
-> 目标：一个全新的自主操作系统项目。  
-> 当前状态：**P1 最小交互骨架**。这不是完整 OS，也不是套壳系统。
+> 一个从零开始的自主操作系统项目（非 Linux/BSD 发行版、非套壳）。
+> 当前版本：**v0.3.0-beta（P2 阶段）** — 32 位 x86 可启动内核 + 内存管理 + RAMFS + 五级权限模型。
 
-## 当前进展 (P1 阶段)
+> 注意：此项目由 AI 生成，人类负责方向、测试与验收。
 
-P1 阶段我们完成了：
-- **纯串口控制台**：彻底放弃传统的 VGA 显存（`0xB8000`），改用串口输出。完美兼容 UTM / QEMU 等虚拟机，不再死机。
-- **输入输出交互**：支持退格、回车，解决双输入乱码问题。
-- **交互式 Shell (wlhios)**：内建基础命令 `help`、`whoami`、`clear`。
-- **权限系统实战**：默认 `User` 级别，尝试执行 `unlock-superroot` 会被安全拦截。
-- **CI 多分支构建**：GitHub Actions 会自动为所有分支打包 ISO。
+## 当前已实现（以代码为准）
 
-P0 阶段完成的基础内容：
-- i386 Multiboot2 可启动内核
-- 五级权限模型骨架（Restricted / User / Admin / Root / SuperRoot）
-- SuperRoot / Restricted 隐藏命令策略骨架
+- **启动**：i386 Multiboot2 + GRUB，BIOS/ Legacy 启动；GRUB 菜单 3 秒超时
+- **中断体系**：GDT / IDT（256 项）/ PIC 重映射 / PIT 100Hz 时钟；CPU 异常捕获（页故障会打印 CR2 故障地址）
+- **控制台**：串口 COM1（115200）输出与输入；PS/2 键盘驱动（US 布局 + Shift）；统一输入环形缓冲
+- **物理内存管理（PMM）**：解析 Multiboot2 内存映射，精确保留 BIOS 区、内核映像、multiboot 信息区；位图分配器
+  - v0.3 修复 v0.2 缺陷：旧版从 1MB 起分配，而内核恰好加载在 1MB，堆初始化会踩进内核代码段
+- **虚拟内存（VMM）**：开启分页，低 64MB 恒等映射；提供 `vmm_map_page` 动态映射接口
+- **内核堆**：first-fit 空闲链表分配器，用满自动向 PMM 追加页（4 字节对齐 + 空闲块合并）
+- **文件系统**：RAMFS（内存盘）——目录树、文件内容读写、绝对/相对路径、`cd/pwd/rm/echo >/>>/cat`
+- **五级权限**：SuperRoot / Root / Admin / User / Restricted（内核全局状态）
+  - Capability 细粒度授权（camera/mic/location/fs/net/usb/hotswap 位）
+  - VFS 属主模型：写入/删除要求权限等级 ≥ 节点属主（/system 属 Root，/home/user 属 User）
+  - 审计日志：权限变更与拒绝事件环形记录，`audit` 命令查看
+- **系统调用**：int 0x80 门（Ring3 可触发）；已注册 SYS_PUTCHAR / SYS_GETCHAR / SYS_UPTIME
+- **CI**：push 自动构建并上传 ISO artifact；打 `v*` tag 自动构建并发布 GitHub Release（附 SHA256）
 
-## 当前不支持
+## 尚不支持（诚实声明）
 
-- 图形界面（GUI）、文件系统、网络、多架构原生运行
-- Windows exe / macOS app / Linux deb / Android apk 等应用兼容层
-- 真实的内核热替换、U盘物理密钥验证
+- 图形界面、网络栈、多核/SMP、用户态进程与真实沙盒
+- Windows exe / macOS app / Linux deb / Android apk / 鸿蒙 / iOS 应用兼容层
+- arm64 / RISC-V / LoongArch 等多架构（当前仅 i386）
+- 真实认证（`unlock-superroot` 当前无密码验证，仅策略演示）
+- FDE/FBE、MAC（SELinux 思路）、防毒、内核热替换（策略占位）
 
-## 如何运行
+## 运行
 
-1. 在仓库的 [Releases](https://github.com/2MaOcean/WinLindroidHammeriOS/releases) 页面下载最新的 `wlhios.iso`。
-2. 使用 UTM、VirtualBox 或 QEMU 等 x86 虚拟机挂载启动。
-3. **重要**：由于系统默认使用串口输出，如果你在 UTM 中运行，请打开**串口终端（Serial）**界面，才能看到画面和输入命令。
+从 [Releases](https://github.com/2MaOcean/WinLindroidHammeriOS/releases) 下载 `wlhios.iso`（或从 Actions artifact 下载）。
+
+**QEMU（推荐）**：
+
+```bash
+qemu-system-i386 -cdrom wlhios.iso -serial stdio -display none -monitor none
+```
+
+**UTM / VirtualBox**：挂载 ISO 启动，控制台在**串口终端（Serial，COM1 115200）**，不在图形窗口。
+
+## Shell 命令
+
+```
+help  ver  whoami  clear  uptime  meminfo  audit
+ls [path]  cd <path>  pwd  mkdir <path>  touch <path>
+echo <text> [> file | >> file]  cat <file>  rm <path>
+perm <restricted|user|admin|root>      # 演示等级切换
+```
+
+隐藏命令：`unlock-superroot`（需 Admin/Root）、`enter-restricted`。
+
+权限演示：
+
+```
+whoami                      # User
+mkdir /abc                  # 拒绝：/ 属 Root
+mkdir /tmp/mydir            # 成功：/tmp 属 User
+echo hi > /tmp/mydir/a.txt  # 成功
+cat /tmp/mydir/a.txt        # hi
+perm restricted             # 切到 Restricted
+echo x > /tmp/b.txt         # 拒绝：无 fs capability
+audit                       # 查看审计日志
+```
+
+## 从源码构建
+
+依赖：`gcc-multilib`（32 位）、`nasm`、`grub-pc-bin`、`grub-common`、`xorriso`、`mtools`
+
+```bash
+make iso    # 产出 build/wlhios.iso
+make run    # 构建并 QEMU 启动
+```
+
+也可直接依赖 GitHub Actions 自动构建。
+
+## 目录结构
+
+```
+boot/       启动与中断入口（boot.S, gdt.asm, interrupt.asm）
+kernel/     内核主体（内存、VFS、权限、syscall、shell、驱动）
+include/    头文件
+grub/       GRUB 配置
+docs/       阶段报告（P0/P2 等）
+```
 
 ## 路线图
 
 - P0：骨架 + 权限 + 可启动内核 ✅
-- P1：纯串口交互 + 命令行基础 ✅
-- P2：物理内存管理 + 中断时钟 + 文件系统骨架（规划中）
-- P3：多架构原生运行研究 + 100 应用测试框架
+- P1：串口交互 + 命令行基础 ✅
+- P2：内存管理修复 + RAMFS 文件读写 + 权限接线 + syscall + 审计 ✅（本版本）
+- P3：用户态进程 + 多架构研究 + 应用兼容测试框架
 - P4：开发者 SDK + 商店与社区生态
-- P5：多媒体与图形界面完善
 
 ## 安全声明
 
-本项目当前处于极早期的技术验证阶段，权限模型仅为策略骨架，无真实隔离与认证能力。请勿用于生产环境。
+本项目处于早期技术验证阶段：权限与安全机制为策略骨架，无真实隔离与认证能力，请勿用于生产环境。
 
 ## License
 

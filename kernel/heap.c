@@ -1,6 +1,11 @@
 #include "heap.h"
 #include "pmm.h"
+#include "vmm.h"
 #include "console.h"
+
+// 内核堆：first-fit 空闲链表分配器。
+// v0.3 改进：初始 1 页用满后自动从 PMM 追加新页（仅接受落在
+// 已 1:1 映射的 64MB 线性窗口内的物理页）。
 
 typedef struct block_header {
     size_t size;
@@ -9,45 +14,67 @@ typedef struct block_header {
 } block_header_t;
 
 static block_header_t* head = 0;
+static block_header_t* tail = 0;
+static uint32_t total_pages_used = 0;
 #define BLOCK_SIZE sizeof(block_header_t)
 
+// 从 PMM 拿一页并作为新的空闲块挂到链表尾
+static int heap_grow(void) {
+    uint8_t* page = (uint8_t*)pmm_alloc_page();
+    if (!page) return -1;
+    if ((uint32_t)page >= VMM_LINEAR_LIMIT) {
+        // 超出已映射窗口：退回并放弃（本迭代线性空间封顶 64MB）
+        pmm_free_page(page);
+        return -1;
+    }
+    block_header_t* b = (block_header_t*)page;
+    b->size = PAGE_SIZE - BLOCK_SIZE;
+    b->is_free = 1;
+    b->next = 0;
+    if (tail) tail->next = b; else head = b;
+    tail = b;
+    total_pages_used++;
+    return 0;
+}
+
 void heap_init(void) {
-    // 从物理内存管理器申请一页 (4KB) 作为初始堆
-    void* page = pmm_alloc_page();
-    if (!page) {
+    if (heap_grow() != 0) {
         console_puts("[HEAP] Failed to allocate initial page!\n");
         return;
     }
-
-    head = (block_header_t*)page;
-    head->size = PAGE_SIZE - BLOCK_SIZE;
-    head->is_free = 1;
-    head->next = 0;
-    console_puts("[HEAP] Kernel heap initialized.\n");
+    console_puts("[HEAP] Kernel heap initialized (");
+    console_put_dec(total_pages_used);
+    console_puts(" page).\n");
 }
 
 void* kmalloc(size_t size) {
     if (size == 0) return 0;
+    // 4 字节对齐，避免跨块未对齐访问
+    size = (size + 3) & ~(size_t)3;
 
-    block_header_t* curr = head;
-    while (curr) {
-        if (curr->is_free && curr->size >= size) {
-            // 如果块比需要的大很多，切分它
-            if (curr->size > size + BLOCK_SIZE) {
-                block_header_t* new_block = (block_header_t*)((uint8_t*)curr + BLOCK_SIZE + size);
-                new_block->size = curr->size - size - BLOCK_SIZE;
-                new_block->is_free = 1;
-                new_block->next = curr->next;
-                
-                curr->size = size;
-                curr->next = new_block;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        block_header_t* curr = head;
+        while (curr) {
+            if (curr->is_free && curr->size >= size) {
+                // 剩余空间足够大则切分出新空闲块
+                if (curr->size > size + BLOCK_SIZE) {
+                    block_header_t* nb = (block_header_t*)((uint8_t*)curr + BLOCK_SIZE + size);
+                    nb->size = curr->size - size - BLOCK_SIZE;
+                    nb->is_free = 1;
+                    nb->next = curr->next;
+                    if (tail == curr) tail = nb;
+                    curr->size = size;
+                    curr->next = nb;
+                }
+                curr->is_free = 0;
+                return (void*)((uint8_t*)curr + BLOCK_SIZE);
             }
-            curr->is_free = 0;
-            return (void*)((uint8_t*)curr + BLOCK_SIZE);
+            curr = curr->next;
         }
-        curr = curr->next;
+        // 没找到可用块：扩一页再试一轮
+        if (heap_grow() != 0) return 0;
     }
-    return 0; // 内存不足
+    return 0;
 }
 
 void kfree(void* ptr) {
@@ -55,14 +82,19 @@ void kfree(void* ptr) {
     block_header_t* block = (block_header_t*)((uint8_t*)ptr - BLOCK_SIZE);
     block->is_free = 1;
 
-    // 合并相邻的空闲块 (简单合并)
+    // 合并相邻空闲块
     block_header_t* curr = head;
     while (curr && curr->next) {
         if (curr->is_free && curr->next->is_free) {
             curr->size += BLOCK_SIZE + curr->next->size;
+            if (tail == curr->next) tail = curr;
             curr->next = curr->next->next;
         } else {
             curr = curr->next;
         }
     }
+}
+
+uint32_t heap_pages_used(void) {
+    return total_pages_used;
 }

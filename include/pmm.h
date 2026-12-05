@@ -3,11 +3,14 @@
 #include "types.h"
 
 #define PAGE_SIZE 4096
-#define MAX_PAGES 1048576 // 支持最多 4GB 内存
+#define MAX_PAGES 1048576 // 位图容量上限：4GB / 4KB
 
-void pmm_init(uint32_t mem_upper);
+// mbi_addr: multiboot2 信息区地址（PMM 自行解析其中的内存映射 tag）
+void pmm_init(uint32_t mbi_addr);
 void* pmm_alloc_page(void);
 void pmm_free_page(void* ptr);
-uint32_t pmm_get_free_memory(void);
+uint32_t pmm_get_free_memory(void);   // 空闲内存（KB）
+uint32_t pmm_get_total_memory(void);  // 管理的内存总量（KB）
+uint32_t pmm_get_used_pages(void);
 
 #endif
