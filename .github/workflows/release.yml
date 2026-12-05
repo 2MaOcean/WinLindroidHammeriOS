@@ -23,6 +23,16 @@ jobs:
           echo "### Build info" > build/RELEASE_NOTES.md
           echo "- Kernel: build/wlhios-kernel.elf ($(stat -c%s build/wlhios-kernel.elf) bytes)" >> build/RELEASE_NOTES.md
           echo "- ISO: build/wlhios.iso ($(stat -c%s build/wlhios.iso) bytes)" >> build/RELEASE_NOTES.md
+      - name: Smoke test (QEMU)
+        run: |
+          sudo apt-get install -y qemu-system-x86
+          printf 'help\r\nuser\r\nver\r\n' | timeout 90 \
+            qemu-system-i386 -cdrom build/wlhios.iso -display none \
+            -serial stdio -monitor none -no-reboot > qemu.log || true
+          tail -30 qemu.log
+          grep -q "Kernel init complete" qemu.log
+          grep -q "Hello from Ring 3" qemu.log
+          grep -q "exited with code 0" qemu.log
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
