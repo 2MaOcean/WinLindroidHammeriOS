@@ -8,12 +8,29 @@ static struct idt_entry idt[256];
 static struct idt_ptr idtp;
 
 static inline void outb(uint16_t port, uint8_t val) { __asm__ volatile("outb %0, %1"::"a"(val),"Nd"(port)); }
+static inline uint8_t inb(uint16_t port) { uint8_t r; __asm__ volatile("inb %1, %0" : "=a"(r) : "Nd"(port)); return r; }
 static inline void io_wait(void) { outb(0x80, 0); }
 
 // PIT 时钟计数（100Hz），irq0 累加
 static volatile uint32_t g_timer_ticks = 0;
 uint32_t timer_get_ticks(void) { return g_timer_ticks; }
 uint32_t timer_get_seconds(void) { return g_timer_ticks / 100; }
+
+// PC speaker：PIT 通道 2 驱动 0x61。真机专属最后诊断手段——
+// 异常号不同哔声不同（QEMU 无 speaker 静默跳过，真机听声辨异常）。
+static void panic_beep(uint32_t beep_count) {
+    uint32_t divisor = 1193180 / 880; // 880Hz 方波
+    for (uint32_t i = 0; i < beep_count; i++) {
+        outb(0x43, 0xB6);                              // ch2, mode 3
+        outb(0x42, (uint8_t)(divisor & 0xFF));
+        outb(0x42, (uint8_t)((divisor >> 8) & 0xFF));
+        uint8_t st = inb(0x61);
+        outb(0x61, st | 0x03);                         // 开 gate + 扬声器
+        for (volatile uint32_t d = 0; d < 4000000u; d++) __asm__ volatile("nop");
+        outb(0x61, st & (uint8_t)~0x03);               // 关扬声器
+        for (volatile uint32_t d = 0; d < 500000u; d++) __asm__ volatile("nop");
+    }
+}
 
 void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags) {
     idt[num].base_low = base & 0xFFFF;
@@ -52,6 +69,9 @@ static const char *exception_messages[] = {
 
 void idt_handler(registers_t *regs) {
     if (regs->int_no < 32) {
+        // 真机听声辨异常：页故障 3 短哔，其余 1 短哔（QEMU 静默）
+        panic_beep(regs->int_no == 14 ? 3 : 1);
+
         console_puts("\n[FATAL] CPU Exception: ");
         console_puts(exception_messages[regs->int_no]);
         console_puts("\nError Code: "); console_puthex32(regs->err_code);
@@ -63,6 +83,7 @@ void idt_handler(registers_t *regs) {
         }
         console_puts("\nEIP: "); console_puthex32(regs->eip);
         console_puts("\nSystem Halted.\n");
+        console_flush(); // 崩溃信息强制落地
         while(1) __asm__ volatile("cli; hlt");
     }
 

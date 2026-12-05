@@ -23,9 +23,26 @@ static uint32_t  fb_w = 0, fb_h = 0;
 static uint32_t  bpp = 0;
 static uint32_t  cols = 0, rows = 0;
 static uint32_t  cx = 0, cy = 0;      // 字符光标
-static uint32_t  fg_color = 0xC8C8C8; // 浅灰白
-static uint32_t  bg_color = 0x101018; // 深蓝黑
+static uint32_t  fg_color = 0xC8C8C8; // 逻辑色（0x00RRGGBB，绘制时转换到 fb 布局）
+static uint32_t  bg_color = 0x101018;
+static uint8_t   rp = 16, gp = 8, bp = 0;   // R/G/B 在 fb 像素中的位偏移（真机 EDID 常见 BGR）
+static uint8_t   rs = 8, gs = 8, bs = 8;    // R/G/B 位宽
 static int       active = 0;
+
+// 逻辑色 0x00RRGGBB → fb 像素布局（按 tag color_info 的 position/size）
+static inline uint32_t pixel_from_rgb(uint32_t rgb) {
+    uint32_t r = (rgb >> 16) & 0xFF;
+    uint32_t g = (rgb >> 8) & 0xFF;
+    uint32_t b = rgb & 0xFF;
+    if (rs && rs != 8) r = r >> (8 - rs);
+    if (gs && gs != 8) g = g >> (8 - gs);
+    if (bs && bs != 8) b = b >> (8 - bs);
+    return (rs ? ((uint32_t)r << rp) : 0)
+         | (gs ? ((uint32_t)g << gp) : 0)
+         | (bs ? ((uint32_t)b << bp) : 0);
+}
+static inline uint32_t fg_pixel(void) { return pixel_from_rgb(fg_color); }
+static inline uint32_t bg_pixel(void) { return pixel_from_rgb(bg_color); }
 
 static void k_memset32(uint32_t* d, uint32_t v, uint32_t n) {
     while (n--) *d++ = v;
@@ -113,7 +130,7 @@ static void draw_char(uint32_t col, uint32_t row, char ch) {
         uint32_t* line = (uint32_t*)(fb + (base_y + y) * fb_pitch);
         unsigned char bits = g[y];
         for (uint32_t x = 0; x < 8; x++) {
-            line[base_x + x] = (bits & (0x80u >> x)) ? fg_color : bg_color;
+            line[base_x + x] = (bits & (0x80u >> x)) ? fg_pixel() : bg_pixel();
         }
     }
 }
@@ -126,7 +143,7 @@ static void scroll_up(void) {
     for (uint32_t i = 0; i < n; i++) dst[i] = src[i]; // fb 是映射内存，逐字节搬
     for (uint32_t y = (rows - 1) * 16; y < rows * 16; y++) {
         uint32_t* line = (uint32_t*)(fb + y * fb_pitch);
-        k_memset32(line, bg_color, fb_w);
+        k_memset32(line, bg_pixel(), fb_w);
     }
 }
 
@@ -149,9 +166,10 @@ void gfx_putc(char c) {
 
 void gfx_clear(void) {
     if (!active) return;
+    uint32_t bgp = bg_pixel();
     for (uint32_t y = 0; y < fb_h; y++) {
         uint32_t* line = (uint32_t*)(fb + y * fb_pitch);
-        k_memset32(line, bg_color, fb_w);
+        k_memset32(line, bgp, fb_w);
     }
     cx = 0; cy = 0;
 }
@@ -165,14 +183,36 @@ int gfx_ready(void) { return active; }
 uint32_t gfx_width(void) { return fb_w; }
 uint32_t gfx_height(void) { return fb_h; }
 
-// 映射并激活；来自哪条路径仅作诊断输出
-static int gfx_activate(uint64_t phys, uint32_t w, uint32_t h, uint32_t pitch, uint32_t bits) {
+// 映射并激活；addr 为 64 位，高 32 位非零时 32 位内核直接拒绝（诚实回落）
+static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
+                        uint32_t bits, uint8_t ftype,
+                        const uint8_t* color_info) {
+    if (phys64 > 0xFFFFFFFFull || (phys64 + (uint64_t)pitch * h) > 0x100000000ull) {
+        console_puts("[GFX] framebuffer above 4GB, 32-bit kernel cannot use it, serial-only.\n");
+        return -1;
+    }
+    uint32_t phys = (uint32_t)phys64;
     fb_pitch = pitch;
     fb_w = w;
     fb_h = h;
     bpp = bits;
+
+    // 像素布局：接受 direct RGB(1)/BGR(2)，从 color_info 读实际 position/size。
+    // color_info = red_pos, red_size, green_pos, green_size, blue_pos, blue_size
+    if (ftype != 1 && ftype != 2) {
+        console_puts("[GFX] unsupported framebuffer type, serial-only.\n");
+        return -1;
+    }
+    rp = color_info[0]; rs = color_info[1];
+    gp = color_info[2]; gs = color_info[3];
+    bp = color_info[4]; bs = color_info[5];
+    if (!rs || !gs || !bs || bpp != 32) {
+        console_puts("[GFX] only 32bpp direct RGB/BGR supported, serial-only.\n");
+        return -1;
+    }
+
     uint32_t fb_bytes = fb_pitch * fb_h;
-    if (!phys || !fb_pitch || !fb_w || !fb_h || bpp != 32 || fb_bytes > GFX_MAX_FB_BYTES) {
+    if (!phys || !fb_pitch || !fb_w || !fb_h || fb_bytes > GFX_MAX_FB_BYTES) {
         console_puts("[GFX] framebuffer info invalid, serial-only mode.\n");
         return -1;
     }
@@ -210,7 +250,7 @@ int gfx_init(uint32_t mbi_addr) {
         tag = (struct multiboot_tag*)((uint8_t*)tag + ((tag->size + 7) & ~7)); // 按 size 跳（8 对齐）
     }
 
-    if (tfb && tfb->framebuffer_addr && tfb->framebuffer_type == 1) {
+    if (tfb && tfb->framebuffer_addr) {
         console_puts("[GFX] bootloader fb tag: addr=0x");
         console_puthex32((uint32_t)tfb->framebuffer_addr);
         console_puts(" ");
@@ -224,19 +264,23 @@ int gfx_init(uint32_t mbi_addr) {
         console_puts("\n");
         if (gfx_activate(tfb->framebuffer_addr, tfb->framebuffer_width,
                          tfb->framebuffer_height, tfb->framebuffer_pitch,
-                         tfb->framebuffer_bpp) == 0) return 0;
+                         tfb->framebuffer_bpp, tfb->framebuffer_type,
+                         tfb->color_info) == 0) return 0;
     } else {
         console_puts("[GFX] no usable framebuffer tag from bootloader.\n");
     }
 
-    // 路径 2：内核直设 Bochs DISPI（不依赖 BIOS/GRUB 的模式设置能力）
+    // 路径 2：内核直设 Bochs DISPI（不依赖 BIOS/GRUB 的模式设置能力；
+    // 仅存在于 Bochs/QEMU 虚拟显卡，真机显卡无此接口，真机走路径 1）
     console_puts("[GFX] trying direct Bochs DISPI setup...\n");
     uint32_t bfb = 0, bpitch = 0;
     if (bochs_dispi_setup(&bfb, &bpitch) == 0) {
         console_puts("[GFX] DISPI ok, LFB=0x");
         console_puthex32(bfb);
         console_puts("\n");
-        if (gfx_activate(bfb, 1024, 768, bpitch, 32) == 0) return 0;
+        // qemu std VGA DISPI 像素布局 = 标准 BGRA（B 在低位字节）
+        uint8_t ci[6] = { 16, 8, 8, 8, 0, 8 }; // R@16 G@8 B@0
+        if (gfx_activate(bfb, 1024, 768, bpitch, 32, 1, ci) == 0) return 0;
     } else {
         console_puts("[GFX] no Bochs DISPI interface, serial-only mode.\n");
     }
