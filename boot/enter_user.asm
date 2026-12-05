@@ -6,12 +6,16 @@ extern user_resume_eip
 extern user_resume_esp
 
 ; Ring3 的一次性进入（Cdecl: [esp+4]=entry, [esp+8]=user_stack）。
-; 进入前把内核返回点（返回地址 + 弹参后的栈顶）存到全局变量，
-; 供 SYS_EXIT 系统调用伪造中断帧跳回（无调度器下的最小往返）。
+; 进入前把内核返回点存到全局变量，供 SYS_EXIT 系统调用伪造中断帧跳回。
+; resume 语义：eip = 返回地址（call 的下一条，gcc 参数清理之前），
+; esp = 进入时的 esp+4（弹掉 retaddr 后；entry/stack 两参数仍留在栈上，
+; 由 user_start 的 add esp,8 清理——与正常 ret 流程完全一致）。
+; v0.5.1 曾写成 esp+8，差 4 字节导致 -O2 esp 相对寻址全部错位、
+; SYS_EXIT 返回后跳飞（实测 EIP=0x15201E FATAL）。
 enter_user_mode:
     mov eax, [esp]
     mov [user_resume_eip], eax
-    lea eax, [esp+8]
+    lea eax, [esp+4]
     mov [user_resume_esp], eax
 
     mov ax, 0x23          ; 用户数据段选择子 | RPL3

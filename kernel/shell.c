@@ -12,7 +12,7 @@
 
 // 交互式 Shell（串口）。所有权限判断走内核全局权限状态与 VFS 属主模型。
 
-#define LINE_MAX 128
+#define LINE_MAX 256   // 行缓冲（v0.5.1 曾为 128：127 字符处静默截断，实测回归）
 #define ARG_MAX 96
 
 static int streq(const char* a, const char* b) { while (*a && *b) { if (*a != *b) return 0; a++; b++; } return *a == *b; }
@@ -115,9 +115,11 @@ static void cmd_echo(char* args) {
             if (*p) { *p = '\0'; p++; }     // 截断文件名，继续收集后续文本 token
         } else {
             char* tok = p;
-            // '>' 是分隔符：紧贴形式 echo a>b 也能正确切开（bash 同款）
+            // '>' 是分隔符：紧贴形式 echo a>b 也能正确切开（bash 同款）。
+            // 注意：停在 '>' 上时不能消费它——它是重定向的起点
+            //（v0.5.1 在此把 '>' 替换成 '\0' 吞掉，导致 a>b 退化为文本）
             while (*p && *p != ' ' && *p != '>') p++;
-            if (*p) { *p = '\0'; p++; }
+            if (*p == ' ') { *p = '\0'; p++; }
             int len = klen(tok);
             if (len && tl < (int)sizeof(text) - 1) {
                 if (tl) text[tl++] = ' ';
@@ -187,8 +189,13 @@ void shell_run(void) {
                 break;
             } else if (c == '\b' || c == 0x7F) {
                 if (len > 0) { len--; console_puts("\b \b"); }
+            } else if (c == '\t') {
+                // Tab 进入行缓冲（RAMFS 保留原字节）；回显交由输出层对齐
+                if (len < sizeof(buf) - 1) { buf[len++] = '\t'; console_putc('\t'); }
+                else console_putc('\a'); // 满了响铃提示，不再静默丢
             } else if (c >= ' ' && c <= '~') {
                 if (len < sizeof(buf) - 1) { buf[len++] = c; console_putc(c); }
+                else console_putc('\a'); // v0.5.1 的 127 截断是静默的，加可见提示
             }
         }
 
@@ -211,7 +218,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.1-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.5.2-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");

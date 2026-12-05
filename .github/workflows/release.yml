@@ -26,7 +26,7 @@ jobs:
       - name: Smoke test (QEMU)
         run: |
           sudo apt-get install -y qemu-system-x86
-          printf 'help\r\nuser\r\nver\r\n' | timeout 90 \
+          (sleep 20; printf "help\r\nuser\r\nver\r\n") | timeout 180 \
             qemu-system-i386 -cdrom build/wlhios.iso -display none \
             -serial stdio -monitor none -no-reboot > qemu.log || true
           tail -30 qemu.log

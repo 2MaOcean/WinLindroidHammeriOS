@@ -82,6 +82,18 @@ void idt_handler(registers_t *regs) {
             console_puts("\nFaulting Address: "); console_puthex32(cr2);
         }
         console_puts("\nEIP: "); console_puthex32(regs->eip);
+        console_puts("\nCS: "); console_puthex32(regs->cs);
+        console_puts("  EFLAGS: "); console_puthex32(regs->eflags);
+        // 栈顶 16 字（内核栈，从异常帧起）：一次复现即可看到坏帧来源
+        console_puts("\nStack dump:");
+        {
+            const uint32_t* sp = (const uint32_t*)regs;
+            for (int i = 0; i < 16; i++) {
+                if (i % 4 == 0) console_puts("\n  ");
+                console_puthex32(sp[i]);
+                console_puts(" ");
+            }
+        }
         console_puts("\nSystem Halted.\n");
         console_flush(); // 崩溃信息强制落地
         while(1) __asm__ volatile("cli; hlt");

@@ -171,6 +171,8 @@ void gfx_putc(char c) {
         draw_char(cx, cy, c);
         cx++;
         if (cx >= cols) { cx = 0; cy++; }
+    } else if (c == '\a') {
+        // 响铃不可见，不画点
     } else {
         draw_char(cx, cy, '.');
         cx++;
