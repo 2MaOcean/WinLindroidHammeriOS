@@ -105,3 +105,20 @@ void kfree(void* ptr) {
 uint32_t heap_pages_used(void) {
     return total_pages_used;
 }
+
+void heap_stats(uint32_t* free_blocks, uint32_t* largest_free, uint32_t* used_bytes) {
+    uint32_t fb = 0, largest = 0, used = 0;
+    block_header_t* c = head;
+    while (c) {
+        if (c->is_free) {
+            fb++;
+            if (c->size > largest) largest = c->size;
+        } else {
+            used += c->size;
+        }
+        c = c->next;
+    }
+    if (free_blocks) *free_blocks = fb;
+    if (largest_free) *largest_free = largest;
+    if (used_bytes) *used_bytes = used;
+}

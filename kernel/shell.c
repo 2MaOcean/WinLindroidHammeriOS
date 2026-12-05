@@ -224,7 +224,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.5.9-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.6.0-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -249,7 +249,13 @@ void shell_run(void) {
             console_puts("PMM total: "); console_put_dec(pmm_get_total_memory() / 1024); console_puts(" MB\n");
             console_puts("PMM free : "); console_put_dec(pmm_get_free_memory() / 1024); console_puts(" MB\n");
             console_puts("PMM used pages: "); console_put_dec(pmm_get_used_pages()); console_puts("\n");
+            uint32_t fb, largest, used;
+            heap_stats(&fb, &largest, &used);
             console_puts("Heap pages: "); console_put_dec(heap_pages_used()); console_puts("\n");
+            console_puts("Heap free blocks: "); console_put_dec(fb);
+            console_puts(", largest: "); console_put_dec(largest);
+            console_puts(" bytes, allocated: "); console_put_dec(used);
+            console_puts(" bytes\n");
         }
         else if (streq(cmd, "audit")) {
             console_puts("Permission audit log (newest last):\n");
