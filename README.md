@@ -1,7 +1,7 @@
 # WinLindroidHammeriOS
 
 > 一个从零开始的自主操作系统项目（非 Linux/BSD 发行版、非套壳）。
-> 当前版本：**v0.4.7-beta（P3 图形）** — 32 位 x86 可启动内核（BIOS+UEFI hybrid ISO）+ VBE 图形控制台 + 内存管理 + RAMFS + 五级权限模型。
+> 当前版本：**v0.5.9-beta（P3 用户态）** — 32 位 x86 可启动内核（BIOS+UEFI hybrid ISO）+ VBE 图形控制台 + **Ring3 用户程序** + RAMFS + 五级权限模型 + ATA 识别。
 
 > 注意：此项目由 AI 生成，人类负责方向、测试与验收。
 
@@ -23,7 +23,9 @@
   - `/system` 目录仅 Root 及以上可写（属主模型）；Admin 可写其余全部
   - 降权无门槛：`enter-restricted` 任何等级可进入
   - 审计日志：权限变更 + 文件操作的权限类拒绝，`audit` 命令查看
-- **系统调用**：int 0x80 门（Ring3 可触发）；已注册 SYS_PUTCHAR / SYS_GETCHAR / SYS_UPTIME
+- **系统调用**：int 0x80 门（Ring3 可触发）；SYS_PUTCHAR / SYS_GETCHAR / SYS_UPTIME / SYS_EXIT（无调度器往返）/ SYS_WRITE（用户缓冲→控制台）
+- **用户程序（Ring3）**：内置 `hello`（打印+退出）与 `echo`（交互回显）两个汇编程序；`user [hello|echo]` 加载到 0x00400000 运行，`ps` 查看进程表
+- **进程表**：静态槽位（pid/状态/退出码），`ps` 可见；抢占调度地基已挂接（单任务空转）
 - **CI**：push 自动构建并上传 ISO artifact；打 `v*` tag 自动构建并发布 GitHub Release（附 SHA256）
 
 ## 尚不支持（诚实声明）
@@ -54,7 +56,10 @@ help  ver  whoami  clear  uptime  meminfo  audit
 ls [path]  cd <path>  pwd  mkdir <path>  touch <path>
 echo <text> [> file | >> file]  cat <file>  rm <path>
 perm <restricted|user|admin|root>      # 演示等级切换
-input <serial|keyboard|both>           # 输入源开关（默认串口；keyboard 模式下串口按回车可恢复）
+input <serial|keyboard|both>           # 输入源开关（默认双源；keyboard 模式下串口按回车可恢复）
+user [hello|echo]                      # 运行 Ring3 用户程序（demo）
+ps                                     # 进程表
+ata / ataread <lba>                    # ATA 设备识别 / 读扇区 hexdump
 ```
 
 隐藏命令：`unlock-superroot <passcode>`（口令认证）、`enter-restricted`。
