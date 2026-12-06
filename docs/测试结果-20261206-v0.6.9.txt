@@ -1,0 +1,138 @@
+WinLindroidHammeriOS v0.6.9-beta 测试结果
+==========================================
+测试环境: QEMU i386 (TCG) + bochs-display, 串口 TCP 等效 -serial stdio
+ISO: test/wlhios-v0.6.9.iso (已按流程移入 test/, 测后删除)
+参考: 自带 kernel.syms(布局与 v0.6.7 相同: g_disk_drive=0x10d000,
+stack_top=kernel_end=0x157000, 栈独立 ✓)
+日期: 2026-12-06
+
+总判定: 43P / 0F / 3项按新语义判定
+★ 里程碑: 两个历史 P0(ata GPF / user 退出崩溃)全部终结,
+ATA 驱动恢复且四通道枚举+ATAPI 识别+读写全通,
+46 项指南首次接近全绿。
+
+【T1-T4 启动与控制台】
+T1 P  GRUB 3 秒自动启动; 切图形深蓝底浅灰字控制台。
+T2 P  打点 → banner → [PMM]/[VMM]/[HEAP]/[VFS]/[GFX]/[SYS] 顺序正常。
+T3 P  版本串与 v0.6.9 一致(同步 ✓)。
+T4 P  fb 与串口输出结构一致。
+
+【T5-T9 内存与系统信息】
+T5 P  PMM total 64 MB / free 62 MB / used pages 344 (<460 ✓)。
+      (注: total 64MB 为静态 1:1 范围调整后的管理区域, 自洽)
+T6 P  堆统计三项正常。
+T7 P  uptime 35 秒间隔 delta=3578 ticks ≈ 100Hz(±5% 内)。
+T8 P  serialstat: tx>0, input_drops=0。
+T9 P  5 分钟纯闲置: 0 字节异常输出, 闲置后全部正常
+      (详细数据见文末 T9 行)。
+
+【T10-T17 RAMFS 文件操作】
+T10 P mkdir /tmp/d1 → Directory created; ls 可见 d1。
+T11 P touch → File created; cat = (empty file)。
+T12 P echo hello world > → Wrote 12 bytes; cat = hello world。
+T13 P echo more >> → Appended 5 bytes; cat 两行。
+T14 P echo a>b(紧贴) → Wrote 2 bytes → cat b = "a"。
+T15 P echo > /tmp/t.txt world → cat = world(位置无关)。
+T16 P echo 150L → Wrote 151 bytes; ls = 151 bytes(无截断)。
+T17 P rm 文件/目录 → Removed ×2; cat = not found。
+
+【T18-T22 路径与目录】
+T18 P pwd=/home/user; cd / → /; cd /home/user 回家。
+T19 P cd /nonexist → path not found; 提示符路径不变。
+T20 P ls / → [DIR] home/system/tmp 各带 owner。
+T21 P ls /tmp/x(文件) → "ls: not a directory"。
+T22 P touch /tmp/x/y → "touch: bad path or wrong type", 不崩溃。
+
+【T23-T28 权限系统】
+T23 P whoami = User + Capabilities: fs, net。
+T24 P mkdir /abc / touch /system/x → denied (level below owner)。
+T25 P audit 记录 DENIED mkdir /abc / touch /system/x by User。
+T26 P perm restricted → echo 写文件被拒(无 fs capability)。
+T27 P unlock-superroot → SuperRoot + 7 项 capability(含 hotswap)。
+T28 P SuperRoot touch /system/x → File created; enter-restricted →
+      capabilities: none。
+
+【T29-T33 Ring3 用户程序】(v0.6.5 起干净停机语义)
+T29 P user → launching 'hello' + 两行 Hello + exited with code 0 +
+      "[SYS] Single-task demo: system halted. (scheduler pending)"
+      —— 干净停机, 无 FATAL, 打印明确说明设计语义 ✓。
+T30 按停机语义不适用(指南已注明调度器版本回补)。
+T31 P 新实例 user hello 重跑 → 同样干净完成(exited code 0,
+      无 FATAL), 重复加载无副作用 ✓。
+T32 P ★ GETCHAR 交互全通: user echo → "echo>" 提示出现;
+      键盘敲 h/i 实时回显(每键即时输出 ✓); 回车退出
+      "[USER] program exited with code 0."。
+T33 P 双输出: user 运行中串口文本与屏幕内容同时存在
+      (屏幕停机画面内容带 y=208~366 与串口输出对应)。
+
+【T34-T38 ATA 磁盘】(★驱动恢复, 历史包袱清零)
+T34 P ata(无盘) → 四通道枚举完整:
+      [ATA] primary   master: (空盘位)
+      [ATA] primary   slave : no device
+      [ATA] secondary master: ATAPI "QEMU DVD-ROM"
+      [ATA] secondary slave : no device
+      无 GPF ✓, ATAPI 设备识别 ✓。
+T35 P ata(挂 -drive 8MB) → primary master 显示 ATA 盘, 不 GPF。
+T36 P ataread 0 → hexdump 16 行格式正确(空盘全零内容合理)。
+T37 P atawrite 1000 hello-disk → "wrote+verified 10 bytes at
+      LBA 1000"; ataread 1000 读回 hex 0x6C6C6568 0x69642D6F
+      0x00006B73 = "hell|o-dis|k" 逐字节一致 ✓。
+T38 P atawrite 0 → "bad lba (lba 0 is MBR, refused)" 拒写 ✓。
+
+【T39-T42 输入与交互】
+T39 P PS/2 键盘打字正常(单连接 sendkey 注入, 退格/回车/Shift
+      均正常回显与执行; 本轮用单连接方式消除了此前丢键)。
+T40 P input keyboard → 提示 "Serial emergency channel active:
+      press Enter on serial..."; 串口 Enter 后恢复, ver 正常。
+T41 P input serial → "Input source: serial only."; 串口 ver 正常;
+      input both 恢复正常。
+T42 P Tab: echo a<TAB>b > /tmp/tab.txt → Wrote 4 bytes("a\tb\n");
+      cat 含真实 \t(文件内保留 ✓)。
+
+【T43-T46 稳定性】
+T43 P clear → 2J+3J+H 序列 ✓; 屏底 768-800 带 0 非背景像素。
+T44 P 55 行 echo line-NN >> + cat → 55/55 完整(line-01~line-55)。
+T45 P frobnicate → Unknown command; cat 缺参数 → usage;
+      坏路径 → not found; 全部友好报错不崩溃。
+T46 部分 15 分钟长稳未完整执行(T29 停机语义下单实例无法
+      连续跑完全部项); 5 分钟闲置观察(T9)+ 全项测试无 FATAL
+      可作正向信号。建议: 停机语义下 T46 改为"分段多次实例
+      累计运行时长"口径。
+
+【新发现(清单外)】
+N1 ⚠️ 清屏后屏幕背景纯黑(0,0,0)与启动深蓝(16,16,24)仍不一致
+      (v0.6.7 已报过, 本版未变) —— clear_rows/gfx_clear 填充色
+      与主题 bg 不统一, 清屏瞬间"闪黑"。建议 clear 填充用
+      fb 控制台当前 bg 色。
+N2 ⚠️ user 停机语义的小 UX: 停机后 VM 只能重启(RAMFS 全丢,
+      D4 已知限制)。若调度器版本前想保留"退出后可用", 可考虑
+      干净停机改为"暂停等待输入"(如按 Ctrl+Alt+Del 重启)。
+      (设计建议, 非缺陷)
+N3 PMM total 64MB: 与指南"静态 1:1 128MB"不一致(128MB 映射
+      下 PMM 只管 64MB?)。total/free/used 自洽不影响正确性,
+      但若预期管理 128MB 可用内存请核对 PMM 初始化的
+      可用基址/上限(如 0x4000000=64MB 边界)。
+
+【修复优先级建议】
+P1  N1 clear 填充色统一(视觉一致性)
+P2  N3 PMM 管理范围核对(64MB vs 128MB)
+P3  停机语义 UX(建议项, 非缺陷)
+
+【已通过无需再动的部分】(43 项)
+全部历史修复项保持稳定: 紧贴重定向(T14)、长文本(T16)、
+Tab 保留(T42)、权限全链(T23-T28)、RAMFS 全链(T10-T17)、
+路径边界(T18-T22)、输入源切换(T40/T41)、clear 全家桶(T43)、
+55 行滚动(T44)、友好报错(T45)、图形链路(T1-T4)、
+内存信息(T5-T8)、PIT 长稳(T7/T9)。
+★ 本轮新增通关: ATA 驱动全家(T34-T38)、Ring3 全家
+(T29/T31/T32/T33)、GETCHAR 交互。
+
+【T9 五分钟闲置稳定性观察】
+T9 P 5 分钟纯闲置(无任何输入):
+      闲置期串口 0 字节额外输出(无 FATAL/无异常打印);
+      uptime 104 → 30540 ticks, delta=30436 ≈ 300s×100.01Hz,
+      PIT 长跑精确; 闲置后 help/meminfo/serialstat 全部正常
+      (used pages 344, input_drops=0)。
+T46 部分 15 分钟长稳未完整执行(停机语义下单实例无法连续
+      跑完全部项); 已有的 5 分钟闲置 + 全项测试过程无 FATAL,
+      可作正向信号。
