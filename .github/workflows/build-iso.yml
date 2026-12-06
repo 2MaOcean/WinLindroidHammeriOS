@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get install -y qemu-system-x86
           truncate -s 8M /tmp/disk.img
-          (sleep 20; printf 'help\r\nuser\r\nata\r\nataread 0\r\natawrite 1000 hello-disk\r\nataread 1000\r\nver\r\n') | timeout 240 \
+          (sleep 20; printf 'help\r\nver\r\nata\r\nataread 0\r\natawrite 1000 hello-disk\r\nataread 1000\r\nuser\r\n') | timeout 240 \
             qemu-system-i386 -cdrom build/wlhios.iso -drive file=/tmp/disk.img,format=raw,if=ide -display none \
             -serial stdio -monitor none -no-reboot > qemu.log || true
           tail -40 qemu.log

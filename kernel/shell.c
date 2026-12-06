@@ -233,7 +233,7 @@ void shell_run(void) {
             console_puts("  echo <text> [> file | >> file] | cat <file> | rm <path>\n");
             console_puts("  perm <restricted|user|admin|root>   # demo level switch\n");
             console_puts("  input <serial|keyboard|both>        # input source\n");
-            console_puts("  user [hello|echo]                   # run Ring3 program\n");
+            console_puts("  user [hello|echo]                   # run Ring3 program (halts on exit)\n");
             console_puts("  ps                                  # process table\n");
             console_puts("  ata                                 # ATA/ATAPI devices\n");
             console_puts("  ataread <lba>                       # dump disk sector\n");

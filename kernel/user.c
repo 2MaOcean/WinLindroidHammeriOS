@@ -107,24 +107,14 @@ int user_start(const char* name) {
 void user_exit_return(registers_t* regs) {
     if (!g_in_user) return; // 非用户态的 SYS_EXIT 忽略
     g_exit_code = (int)regs->ebx;
-    // 调试:打印将恢复的内核返回点(确认 resume 值是否被污染)
-    console_puts("[USER] resume eip=0x");
-    console_puthex32(user_resume_eip);
-    console_puts(" esp=0x");
-    console_puthex32(user_resume_esp);
-    console_puts("\n");
-    // 伪造中断帧：Ring0 / 进入前保存的内核返回点
-    // 并从 GPR 镜像恢复全部通用寄存器（stub 的 popa 会加载它们）
-    regs->ds = 0x10;
-    regs->edi = user_gpr_mirror[0];
-    regs->esi = user_gpr_mirror[1];
-    regs->ebp = user_gpr_mirror[2];
-    regs->ebx = user_gpr_mirror[4];
-    regs->edx = user_gpr_mirror[5];
-    regs->ecx = user_gpr_mirror[6];
-    regs->cs = 0x08;
-    regs->eflags = 0x202;
-    regs->eip = user_resume_eip;
-    regs->useresp = user_resume_esp;
-    regs->ss = 0x10;
+    console_puts("[USER] program exited with code ");
+    console_put_dec((uint32_t)g_exit_code);
+    console_puts(".\n");
+    // 单任务演示:无调度器,返回 shell 需要 GPR/帧全量往返
+    //(v0.6.3-v0.6.5 实测该路径反复出问题),诚实地干净停机。
+    // 多任务调度器落地后改为恢复到 shell。
+    console_puts("[SYS] Single-task demo: system halted. (scheduler pending)\n");
+    console_flush();
+    __asm__ volatile("cli; hlt");
+    for(;;) __asm__ volatile("hlt"); // 双保险
 }
