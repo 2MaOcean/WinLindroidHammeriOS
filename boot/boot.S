@@ -25,21 +25,20 @@ multiboot_header_start:
     .long 0
     .long multiboot_header_end - multiboot_header_start
     .long -(0xE85250D6 + 0 + (multiboot_header_end - multiboot_header_start))
-    .align 8
-    .short 0
-    .short 0
-    .long 8
     /* framebuffer tag：请求 1024x768x32（GRUB 在 BIOS 上走 VBE）。
-       注意：tag 结构 = u16 type + u16 flags + u32 size + 3xu32，
-       size 必须含 8 字节 tag 头（=20），且 end tag 必须在最后 */
+       tag 结构 = u16 type + u16 flags + u32 size + 3xu32，
+       size 必须含 8 字节 tag 头（=20）。
+       v0.6.11 N1' 修复：end tag 曾误写在 fb tag 之前——GRUB 解析到
+       第一个 end tag 即停，fb tag 被无视，GRUB 不切图形（用户 T1 F
+       实锤：fb tag 退化为 0xB8000 文本模式）。end tag 必须最后。 */
     .align 8
     .short 5        /* type = MULTIBOOT_HEADER_TAG_FRAMEBUFFER */
-    .short 0        /* flags = optional（GRUB 不理解时安全跳过） */
+    .short 1        /* flags bit0 = OPTIONAL（图形不可用时 GRUB 仍启动，headless 走 DISPI 兜底） */
     .long 20        /* size = header(8) + width/height/depth(12) */
     .long 1024      /* width */
     .long 768       /* height */
     .long 32        /* bpp */
-    /* end tag：必须是 header 的最后一个 tag */
+    /* end tag：必须是 header 的最后一个 tag（v0.6.11 移回末尾） */
     .align 8
     .short 0
     .short 0

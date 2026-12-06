@@ -36,6 +36,7 @@ jobs:
           grep -q "\[GFX\] Framebuffer console active" qemu.log
           # v0.6.10 回归防线：boot.S 段加载曾摧毁 magic(eax 低16位)导致
           # 永远走 fallback——禁止 unknown/fallback 字样
+          grep -q "multiboot2 ok" qemu.log
           ! grep -q "unknown boot protocol" qemu.log
           ! grep -q "fallback" qemu.log
           ! grep -q "FATAL" qemu.log

@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.10-beta (P3 bootfix)"
+#define WLH_VERSION "v0.6.11-beta (P3 gfx)"
 
 #endif

@@ -36,6 +36,11 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
 
     int have_mbi = (magic == MB2_BOOT_MAGIC);
     if (have_mbi) {
+        // v0.6.11：成功路径也打 magic（可观测性；回应 v0.6.10 测试 T2 疑问——
+        // 此前 magic 只在 fallback 分支打印，成功路径看起来"没打点"）
+        console_puts("[BOOT] multiboot2 ok, mbi=");
+        console_puthex32(mb_info);
+        console_puts("\n");
         gdt_init();          post_code(0x10);
         tss_init();          post_code(0x14);
         pmm_init(mb_info);   post_code(0x20);   // 解析 mmap，精确保留

@@ -169,7 +169,9 @@ void ata_dump_lba(uint32_t lba) {
         console_puthex32(((uint32_t)buf[i + 1] << 16) | buf[i]); // 大端展示两个字节
         i++; // 每行 4 个双字 = 16 字节
         console_puts(" ");
-        if (i % 8 == 0) console_puts("\n");
+        // v0.6.11 N2' 修复:原条件 i%8==0 判在本轮 i++ 之后(i 序列恒奇数),
+        // 换行从未输出——32 行全连排(用户抓包实证)。行尾 = 处理完 word7/15/...
+        if (i % 8 == 7) console_puts("\n");
     }
     kfree(buf);
 }

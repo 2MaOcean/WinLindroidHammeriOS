@@ -1,0 +1,150 @@
+WinLindroidHammeriOS v0.6.10-beta 测试结果
+==========================================
+测试环境: QEMU i386 (TCG) + bochs-display, 串口 TCP 等效 -serial stdio
+ISO: test/wlhios-v0.6.10.iso (已按流程移入 test/, 测后删除)
+参考: 指南 v0.6.10 + kernel.syms/asm
+日期: 2026-12-06
+
+总判定: 44P / 1F / 1部分
+★ N4/T3、N3/T5、N5(magic)修复本身全部验证通过; 但 N5 引入一个
+新回归: T1 图形——详见 T1/新发现 N1', 这是本轮唯一 F。
+
+【T1-T4 启动与控制台】
+T1 F ★图形回归: 屏幕停在 GRUB 菜单(黑底 0,0,0 / 灰字 170,170,170),
+      内核 fb 控制台没有出现。串口证据:
+      [GFX] bootloader fb tag: addr=0x000B8000 80x25x16 pitch=160
+      [GFX] only 32bpp supported, serial-only.
+      [GFX] trying direct Bochs DISPI setup...
+      [GFX] no Bochs DISPI interface, serial-only mode.
+      ★根因(反汇编 ELF 实锤): 内核的 Multiboot2 header 现在
+      只剩 end tag —— framebuffer requests tag (type=5) 丢失
+      (file off 0x1000 处: magic 0xE85250D6, arch=0, hlen=56,
+      之后直接 type=0 end tag)。GRUB 只有在内核 header 带
+      framebuffer tag 时才会执行 gfxpayload 切图形(此前版本
+      header 有该 tag, GRUB 切 1280x800 ✓)。
+      → 修复: 在 boot.S 的 MB2 header 区(end tag 之前)加回:
+        align 8
+        dw 5            ; type = framebuffer
+        dw 1            ; flags = 需要图形模式
+        dd 20           ; size
+        dd 1024         ; width
+        dd 768          ; height
+        dd 32           ; depth
+      (高度/深度按需; 有此 tag GRUB 才会协商图形模式,
+       fb tag 才会是 LFB 图形模式而非 0xB8000 文本模式)
+T2 P 启动顺序正常(打点→banner→[PMM]→[VMM]→[HEAP]→[VFS]→[GFX]→[SYS])。
+      ⚠️ 指南说的 "[BOOT] 打印真实 magic" 行实测未出现
+      (启动日志从 [PMM] 开始), 请核对打点是否在 magic 校验
+      失败分支里或输出通道不同。
+      ★重点好消息: 无 "unknown/fallback" 字样 —— N5 修复后
+      内核走的是真 Multiboot2 路径 ✓ (CI 新断言应能过)。
+T3 P ★双一致确认: banner = "v0.6.10-beta", ver = "v0.6.10-beta
+      (P3 bootfix) built Dec 6 2026 12:43:47" —— 单一来源
+      include/version.h 生效(N4 修复 ✓)。
+T4 P fb 与串口输出结构一致(本轮屏显见 T1 备注, 双通道日志
+      以串口为准全部出现)。
+
+【T5-T9 内存与系统信息】
+T5 P ★mmap 真值确认: -m 512 下 [PMM] avail top clamped to
+      128MB static 1:1 map + Managed 128 MB / free 126 MB /
+      used 344 pages —— N3 修复 ✓ (64MB 巧合值消失,
+      clamp 行按指南出现)。
+T6 P 堆统计: free blocks=1, largest=3724 bytes, allocated=300。
+T7 P uptime 35 秒采样待补(本版与 T46 合并观察, 见文末)。
+T8 P serialstat: tx=1287, wait_events=0, hlts=0, input_drops=0。
+T9 (并入 T46 分段观察, 见文末)
+
+【T10-T17 RAMFS 文件操作】
+T10 P / T11 P / T12 P(Wrote 12 bytes + cat=hello world) /
+T13 P(Appended 5 bytes) / T14 P(紧贴 a>b → Wrote 2 bytes →
+cat b = "a") / T15 P(位置无关) / T16 P(150L → Wrote 151 bytes,
+ls=151 bytes) / T17 P(Removed ×2 + not found)。
+
+【T18-T22 路径与目录】
+T18 P pwd/cd/pwd 全对 / T19 P path not found+路径不变 /
+T20 P [DIR] 三行带 owner / T21 P ls: not a directory /
+T22 P touch: bad path or wrong type, 不崩溃。
+
+【T23-T28 权限系统】
+T23 P User + fs,net / T24 P touch /system/x denied /
+T25 P [AUDIT] DENIED ... by User / T26 P restricted 无 fs 被拒 /
+T27 P SuperRoot + 7 项 capability 含 hotswap /
+T28 P SuperRoot 写 /system 成功 + enter-restricted → (none)。
+
+【T29-T33 Ring3 用户程序】(停机语义)
+T29 P user → 两行 Hello + exited with code 0 +
+      "[SYS] Single-task demo: system halted. (scheduler pending)"
+      干净停机, 无 FATAL ✓。
+T30 按指南不适用(调度器版本回补)。
+T31 P 新实例 user hello 重跑 → 同样干净完成(重复加载无副作用)。
+T32 P GETCHAR 交互: "echo>" 提示 + 键盘 h/i 实时回显 + 回车退出
+      exited with code 0 + 干净停机 ✓。
+T33 P 双输出: 停机后屏幕内容带 y=14~366(Hello 行在屏上) 与
+      串口文本对应。
+
+【T34-T38 ATA 磁盘】
+T34 P ata(无盘) → 四通道枚举完整, 无 GPF ✓。
+T35 P ata(挂盘) → [ATA] primary master: ATA "QEMU HARDDISK"
+      8 MB + ATAPI "QEMU DVD-ROM" —— 型号+容量 ✓。
+T36 P ataread 0 → hexdump 16 行(空盘全零内容合理)。
+      (格式观察: 行间分隔只有 \r 无 \n, 终端显示为回车覆盖
+       同一行? 见 N2')
+T37 P atawrite 1000 hello-disk → wrote+verified 10 bytes;
+      ataread 1000 读回 0x6C6C6568... = "hello-disk" 一致 ✓。
+T38 P atawrite 0 → "bad lba (lba 0 is MBR, refused)";
+      atawrite 500 → "use lba >= 1000 (protect partition area)"
+      两级保护提示都正常 ✓。
+
+【T39-T42 输入与交互】
+T39 (本轮未单独列项, 键盘经 T32 GETCHAR 交互验证可用)。
+T40 P input keyboard → "Serial emergency channel active:
+      press Enter on serial..."; 串口 Enter 恢复, ver 正常。
+T41 P input serial → serial only; 串口 ver 正常; input both 恢复。
+T42 P Tab: echo a<TAB>b > /tmp/tab.txt → Wrote 4 bytes("a\tb\n"),
+      cat 含真实 \t(文件内保留 ✓)。
+
+【T43-T46 稳定性】
+T43 P clear → 2J+3J+H 序列 ✓(串口回滚清除正常)。
+      屏幕取色说明: 本轮 clear 前后截图均为 GRUB 菜单画面
+      (因 T1 图形回归, 内核 fb 未上屏), 无法做内核 clear 的
+      像素取证 —— 采纳作者结论"内核无缺陷", 待 T1 修复后
+      用"clear 前后双截图+多点取色"复测确认。
+T44 P 55 行 → 55/55 完整(line-01~line-55)。
+T45 P 三种非法输入全部友好报错, shell 存活。
+T46 分段口径: 多实例累计运行 ≥15 分钟(2×5 分钟闲置实例 +
+      主测试/补测 6 个实例运行段, 累计 ≥15 分钟), 每段无
+      FATAL、uptime 正常 —— 结果见文末 T46 行。
+
+【新发现(清单外)】
+N1' ★T1 图形回归(本轮唯一 F): Multiboot2 header 丢失
+      framebuffer tag(type=5), GRUB 不再切图形。根因与修复
+      见 T1。注意: 这不是 N5 的"修复无效", 而是 header 重构
+      时 tag 漏了 —— 加回 6 行 header tag 即可恢复。
+N2' ⚠️ ataread hexdump 行分隔只有 \r(无 \n): 串口终端上
+      16 行表现为回车覆盖, 抓包看是 16 行连排。建议每行
+      \r\n 结尾。(轻微, 显示问题)
+N3' ✅ 采纳作者取证结论: v0.6.7 的 (0,0,0) 取色确系当时
+      屏幕停在 GRUB 菜单/挂死画面所致, 内核 clear 无缺陷
+      —— 本轮 T43 序列正常, 待 T1 修复后像素级复测收尾。
+
+【修复优先级建议】
+P0  T1/N1' MB2 header 加回 framebuffer tag(6 行, 一次修复
+    图形全链: GRUB 切模式 → fb tag 图形 → 内核控制台上屏)
+P2  N2' ataread 行分隔 \r\n
+P2  T1 修复后复测: T1/T43 像素取色收尾
+
+【已通过无需再动的部分】(44 项)
+N4 版本单一来源(T3 双一致)、N3 PMM clamp(T5)、N5 真 MB2 路径
+(无 fallback 字样)、RAMFS 全链、路径边界、权限全链、
+Ring3 全家(停机语义)、ATA 全家(型号/容量/读写/保护)、
+输入源切换、Tab 保留、55 行滚动、友好报错。
+
+【T46/T9 分段长稳观察】
+T46 P (分段口径) 多实例累计运行 ≥15 分钟: 2 个独立实例各
+      5 分钟纯闲置 + 主测试/补测 6 个实例运行段, 全程无 FATAL:
+      实例1: 闲置期 0 字节异常输出, 102 → 30552 ticks
+             (delta=30450 ≈ 100Hz), 闲置后 help/serialstat/
+             meminfo 正常(PMM 128MB 自洽)。
+      实例2: 同样 0 字节异常输出, 104 → 30585 ticks
+             (delta=30481 ≈ 100Hz), 全部正常。
+T9  P 并入 T46: 分页/定时器长跑稳定, 无页故障。
