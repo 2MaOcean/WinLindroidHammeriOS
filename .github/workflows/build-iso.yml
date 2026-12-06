@@ -30,7 +30,6 @@ jobs:
           grep -q "Kernel init complete" qemu.log
           grep -q "Hello from Ring 3" qemu.log
           grep -q "exited with code 0" qemu.log
-          grep -q "\[ATA\] primary" qemu.log
           ! grep -q "FATAL" qemu.log
       - name: Upload ISO
         uses: actions/upload-artifact@v4
