@@ -1,5 +1,6 @@
 #include "vfs.h"
 #include "hello_elf_bin.h"
+#include "echo_elf_bin.h"
 #include "heap.h"
 #include "console.h"
 
@@ -124,6 +125,8 @@ void vfs_init(void) {
     attach(root, bin);
     if (preset_file(bin, "hello.elf", hello_elf_bin, HELLO_ELF_BIN_SIZE) == 0)
         console_puts("[VFS] /bin/hello.elf preset (P3 ELF loader)\n");
+    if (preset_file(bin, "echo.elf", echo_elf_bin, ECHO_ELF_BIN_SIZE) == 0)
+        console_puts("[VFS] /bin/echo.elf preset\n");
 
     cwd = user; // 启动即落在 User 家目录
     console_puts("[VFS] RAMFS mounted at / (home/user, system, tmp)\n");

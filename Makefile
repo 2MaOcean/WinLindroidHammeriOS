@@ -33,6 +33,14 @@ build/hello.elf: build/hello_elf.o | build
 build/hello_elf_bin.h: build/hello.elf | build
 >python3 tools/bin2h.py build/hello.elf hello_elf_bin > $@
 
+# P3 第二个 ELF 程序（证明 loader 可复制扩展）
+build/echo_elf.o: user/echo_elf.S | build
+>$(NASM) -f elf32 -o $@ $<
+build/echo.elf: build/echo_elf.o | build
+>$(LD) -m elf_i386 -Ttext=0x00400000 -e _start -s -o $@ build/echo_elf.o
+build/echo_elf_bin.h: build/echo.elf | build
+>python3 tools/bin2h.py build/echo.elf echo_elf_bin > $@
+
 # 内核汇编入口
 build/%.asm.o: boot/%.asm | build
 >$(NASM) -f elf32 $< -o $@
@@ -55,9 +63,9 @@ build/hello_bin.h: build/hello.bin
 build/echo_bin.h: build/echo.bin
 >python3 tools/bin2h.py build/echo.bin echo_bin > $@
 
-build/user.o: build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h
+build/user.o: build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h
 
-build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h
+build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h
 >$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 iso: build/wlhios-kernel.elf
