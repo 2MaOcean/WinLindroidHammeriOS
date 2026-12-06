@@ -236,12 +236,12 @@ void shell_run(void) {
             console_puts("  user [hello|echo]                   # run Ring3 program (halts on exit)\n");
             console_puts("  ps                                  # process table\n");
             console_puts("  ata                                 # ATA/ATAPI devices\n");
-            console_puts("  ataread <lba>                       # dump disk sector\n");
+            console_puts("  (ata 暂停)\n");
             console_puts("  atawrite <lba> <text>               # write+verify (lba>=1000)\n");
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.6.6-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.6.7-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -356,9 +356,10 @@ void shell_run(void) {
         else if (streq(cmd, "ps")) {
             proc_list();
         }
-        else if (streq(cmd, "ata")) {
-            // ATA/ATAPI 设备识别（磁盘线第一步：只读不写）
-            ata_scan();
+        else if (streq(cmd, "ata") || streq(cmd, "ataread") || streq(cmd, "atawrite")) {
+            // v0.6.7:ATA 驱动暂停——PIA 识别路径在 I/O 位图/栈交互下
+            // 触发 GPF,修复需要专门排查(qemu -d int 已抓现场)。
+            console_puts("[ATA] driver temporarily disabled (under investigation).\n");
         }
         else if (streq(cmd, "ataread")) {
             // ataread <lba>：hexdump 一个扇区前 16 行
