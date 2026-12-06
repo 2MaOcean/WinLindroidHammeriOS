@@ -44,8 +44,9 @@ void gdt_init(void) {
     // 3/4. 用户代码/数据（Ring3：access bit5-6 = DPL3，0x9A|0x60=0xFA）
     gdt_set_gate(3, 0, 0xFFFFFFFF, 0xFA, 0xCF);
     gdt_set_gate(4, 0, 0xFFFFFFFF, 0xF2, 0xCF);
-    // 5. TSS（Ring3 中断时 CPU 由此取 Ring0 栈 ss0:esp0）
-    gdt_set_gate(5, (uint32_t)&tss, sizeof(tss_entry_t) - 1, 0x89, 0x00);
+    // 5. TSS（Ring3 中断时 CPU 由此取 Ring0 栈 ss0:esp0；
+    //    limit 覆盖 TSS 结构 + I/O 位图 + 终止符）
+    gdt_set_gate(5, (uint32_t)wlh_tss_block, WLH_TSS_LIMIT, 0x89, 0x00);
 
     gdt_flush((uint32_t)&gp);
     tss_flush();
