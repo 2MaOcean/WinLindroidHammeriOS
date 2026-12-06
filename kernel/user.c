@@ -105,6 +105,12 @@ int user_start(const char* name) {
 void user_exit_return(registers_t* regs) {
     if (!g_in_user) return; // 非用户态的 SYS_EXIT 忽略
     g_exit_code = (int)regs->ebx;
+    // 调试:打印将恢复的内核返回点(确认 resume 值是否被污染)
+    console_puts("[USER] resume eip=0x");
+    console_puthex32(user_resume_eip);
+    console_puts(" esp=0x");
+    console_puthex32(user_resume_esp);
+    console_puts("\n");
     // 伪造中断帧：Ring0 / 进入前保存的内核返回点
     regs->ds = 0x10;
     regs->cs = 0x08;

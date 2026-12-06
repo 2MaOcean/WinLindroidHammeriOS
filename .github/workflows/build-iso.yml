@@ -16,7 +16,10 @@ jobs:
           sudo apt-get install -y build-essential gcc-multilib \
             nasm grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools
       - name: Build ISO
-        run: make iso
+        run: |
+          make iso
+          objdump -d build/wlhios-kernel.elf > build/kernel.asm
+          nm -n build/wlhios-kernel.elf > build/kernel.syms
       - name: Smoke test (QEMU)
         run: |
           sudo apt-get install -y qemu-system-x86
@@ -31,4 +34,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: wlhios-iso
-          path: build/wlhios.iso
+          path: |
+            build/wlhios.iso
+            build/kernel.asm
+            build/kernel.syms

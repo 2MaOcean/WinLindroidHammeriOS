@@ -1,0 +1,110 @@
+WinLindroidHammeriOS v0.6.2-beta 测试结果
+==========================================
+测试环境: QEMU i386 (TCG) + bochs-display, 串口 TCP 等效 -serial stdio
+ISO: test/wlhios-v0.6.2.iso (已按流程移入 test/, 测后删除)
+日期: 2026-12-06
+
+★ 5 分钟快测路径判定
+  1) user → F (仍 FATAL, 与 v0.6.1 同点同形, 见 B3)
+  2) echo a>b → P ★修复确认: Wrote 2 bytes -> b, cat b = "a"
+     (v0.6.1 的 4 bytes "a>b" 问题已修好)
+  3) 150 字符长命令 → 部分 P (不再 127 截断; 但发现 echo 的
+     text 上限是 111 字符, 超限静默截断且无响铃, 见 N1)
+  4) Tab → P (串口 \t 保留 + 对齐; 键盘路径仍被 B3 停机挡住)
+
+总判定: 15P / 3F / 1部分
+【P0 阻断】B3 user 退出 GPF(同 v0.6.1 同点) + C6 ata GPF,
+B4-B10 与 C7/C8 仍被阻断。
+
+【A 图形回归】
+A1 P  深蓝底(16,16,24)浅灰字(200,200,200)控制台正常。
+A2 P  clear 后整屏干净, 屏底 768-800 带 0 非背景像素。
+A3 P  clear 输出 \x1b[2J \x1b[3J \x1b[H。
+A4 P  echo hello > /tmp/f.txt → Wrote 6 bytes → cat = hello。
+A5 P  echo a>b → Wrote 2 bytes -> b, cat b = "a" ★修复确认;
+      echo x>>y → Wrote 2 bytes, cat y = "x" 同样正常;
+      echo > /tmp/t.txt world 位置无关也正常(A6)。
+A6 P  同上。
+A7 P  55 行 cat 完整(line-01~line-55), 滚动顺畅。
+      长行铺满受 N1(111 上限)影响: 150L 写入只到 112 字节,
+      屏幕铺到 x=886(111字符×8), 修复 N1 后应铺满 1280。
+A8 P  Tab 串口路径保留并对齐(echo a<TAB>b → a\tb)。
+      键盘路径未测到(B3 停机挡住), 下轮复测。
+A9 P  ver = v0.6.2-beta (P3 ata) built Dec 5 2026 23:40:48
+      (版本串同步 ✓); meminfo 含 Heap pages ✓。
+
+【B 用户态(Ring3)】
+B1 P  [USER] launching Ring3 program at 0x00400000
+      (stack 0xBFFFF000)...
+B2 P  "Hello from Ring 3 user mode!" +
+      "int 0x80 works: PUTCHAR + EXIT" 两行出现。
+B3 F  [USER] program exited with code 0 后:
+      [FATAL] CPU Exception: General Protection Fault
+      Error Code: 0x00000000
+      EIP: 0x00110F04        ← 与 v0.6.1 完全相同
+      CS: 0x00000008  EFLAGS: 0x00000202
+      System Halted.
+      0x110F04 仍在内核栈内存区(stack_top=0x111000, 栈顶下方
+      252 字节), 栈 dump 里同样可见 "0x2F656D6F"(ASCII "ome/",
+      cwd "/home" 片段) —— SYS_EXIT 返回路径仍在用被污染的栈。
+B4-B10 F  全部被 B3 停机阻断(shell 恢复/连跑/双输出/GETCHAR
+      交互/badname/输入消费/ps 均未测到)。
+
+【C 压力与杂项】
+C1 P  UART stats: tx=7198 wait_events=0 hlts=0 input_drops=0。
+C2 P  PMM 511MB / free 510MB / used 440 pages / Heap 1。
+C3 P  touch /system/x → denied; audit 记 DENIED ... by Admin。
+C4 P  unlock-superroot wlhios-2026 → SuperRoot。
+C5 P  uptime 35s 双采样: 4046 → 7624 ticks, delta=3578 ≈ 100Hz,
+      PIT 稳定。
+C6 F  ata 命令有盘(-drive if=ide)与无盘都在同一位置 GPF:
+      [ATA] primary   master:
+      [FATAL] CPU Exception: General Protection Fault
+      Error Code: 0x00000172
+      EIP: 0x0010031A
+      ★ 好消息: 反汇编确认 0xFF 无盘检测已加上
+        (0x100308 in 状态 → 0x10030c cmp al,0xff → je 跳过 ✓),
+        GPF 点后移到了 IDENTIFY 之后:
+        0x100319 out dx,al (al=0xEC IDENTIFY)
+        0x10031a in al,dx  ← GPF, dx=ebp+7
+      ★ 关键线索: GPF error code = 端口号(0x172) → 当时
+        ebp+7=0x172, 即 ebp=0x16B —— base port 是从栈槽
+        [esp+0x14] 读的(movzx ebp,word[eax]), 读到了垃圾,
+        说明枚举执行中途栈槽被踩。
+C7 F  (被 C6 阻断)。
+C8 F  (被 C6 阻断, atawrite/回读/lba0 拒写均未测到)。
+
+【新发现(清单外)】
+N1 ★谜底揭晓: echo 的 text 长度上限 = 111 字符, 超限静默截断。
+      阶梯实测(命令均完整到达, Wrote 行正常):
+      64L  → 65 bytes   ✓ (64+\n)
+      96L  → 97 bytes   ✓
+      111L → 112 bytes  ✓ (111+\n, 临界)
+      128L → 112 bytes  ✗ (被截到 111)
+      150L → 112 bytes  ✗ (被截到 111)
+      即命令行输入已不截断(127 问题已修), 但 echo 内部
+      text/写入路径有 111 字符(112 字节)上限, 且超限无响铃
+      无提示。修复建议: text 上限提到 ≥255(清单预期),
+      超限时响铃或打印 "[line too long]", 不要静默截断。
+N2 链接布局问题换对象复发(v0.6.1: buf.0@0x111000=stack_top;
+      v0.6.2: buf.0 已挪走, 但 g_disk_drive@0x111000 仍与
+      stack_top 同址, kernel_end=0x155000)。
+      根因是链接脚本把 .bss 尾部对象与栈顶重叠。修复建议
+      (正式): 链接脚本改为 —— .bss 全部排完后
+      stack_top = ALIGN(., 16); 然后再预留独立 4KB 纯栈区
+      (. = . + 4096; kernel_end = .), 保证任何 bss 对象
+      (含 g_disk_drive/buf.0 等)都落在 [kernel_end-4K-stack,
+      stack_top) 之外。修好后 B3/C6 两个 FATAL 大概率同愈,
+      因为两者都是栈被踩(EIP 落栈区 / ebp 读到栈垃圾)。
+
+【修复优先级建议】
+P0  N2 链接脚本栈独立(4KB 预留 + bss 排布检查) —— B3/C6 同源
+P1  N1 echo text 上限 111 → ≥255 + 超限响铃
+P2  A8 键盘路径复测(内核不崩后自然可测)
+P2  C7/C8 挂盘全流程、B4-B10 全量复测
+
+【已通过无需再动的部分】
+A5 紧贴重定向(本轮修好)、Tab 保留、图形链路全家
+(A1-A4/A6/A7/A9)、clear 全家桶(2J/3J/H+屏底带)、audit 链、
+SuperRoot、PIT 100Hz、input_drops=0、版本串同步(v0.6.2)、
+ata 的 0xFF 无盘检测逻辑(已加, 只差栈问题解除后验证)。

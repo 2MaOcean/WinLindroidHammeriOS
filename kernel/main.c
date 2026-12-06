@@ -11,7 +11,7 @@
 #include "gfx.h"
 #include "types.h"
 
-#define WLH_VERSION "v0.6.3-beta (P3 ata)"
+#define WLH_VERSION "v0.6.4-beta (P3 ata)"
 
 // POST 码：每个启动阶段写 0x80，配合 debug 卡/主板 debug LED 真机定位
 static inline void post_code(uint8_t code) {
