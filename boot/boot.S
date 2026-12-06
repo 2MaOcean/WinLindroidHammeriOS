@@ -68,6 +68,12 @@ _start:
     lgdt %cs:pvh_gdt_desc
     ljmp $0x08, $flat
 flat:
+    /* v0.6.10 N5 关键修复：先保存引导 magic(eax)/mbi(ebx) 再动段寄存器。
+       此前 push 在 mov %ax 之后——ax 装载会摧毁 eax 低 16 位，
+       实测 GRUB 传 0x36D76289 到 kernel_main 时变成 0x36D70031，
+       协议识别永远失败，MB2 信息(mmap/fb tag)全部丢失走 fallback */
+    push %ebx
+    push %eax
     mov $0x10, %ax
     mov %ax, %ds
     mov %ax, %es
@@ -79,8 +85,6 @@ flat:
     mov $0x3F8, %dx
     mov $'1', %al
     out %al, %dx
-    push %ebx
-    push %eax
     call kernel_main
 1:
     hlt

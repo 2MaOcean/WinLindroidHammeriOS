@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "version.h"
 #include "input.h"
 #include "console.h"
 #include "permission.h"
@@ -241,7 +242,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.6.9-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS " WLH_VERSION " built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");

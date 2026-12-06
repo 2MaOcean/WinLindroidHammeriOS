@@ -11,7 +11,7 @@
 #include "gfx.h"
 #include "types.h"
 
-#define WLH_VERSION "v0.6.5-beta (P3 userland)"
+#include "version.h"   // 版本单一来源（banner 与 ver 共用，v0.6.10 N4 修复）
 #define MB2_BOOT_MAGIC  0x36d76289u
 #define MB1_BOOT_MAGIC  0x2BADB002u  // qemu -kernel(Multiboot1)路径
 
@@ -50,7 +50,11 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
         tss_init();          post_code(0x14);
         pmm_init_top(0x100000u + mem_upper_kb * 1024u); post_code(0x20);
     } else {
-        console_puts("[BOOT] unknown boot protocol, fallback 64MB\n");
+        // v0.6.10 N5 诊断：打印真实 magic。实测 GRUB 2.14 对含 PVH note
+        // 的 ELF 走 PVH 启动（不传 multiboot2 magic），此分支才会被触发
+        console_puts("[BOOT] unknown boot protocol, magic=");
+        console_puthex32(magic);
+        console_puts(", fallback 64MB\n");
         gdt_init();          post_code(0x10);
         tss_init();          post_code(0x14);
         pmm_init_top(0x100000u + 63u * 1024u * 1024u); post_code(0x20);
@@ -61,7 +65,9 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
     vfs_init();          post_code(0x50);   // RAMFS + 预置 /home/user /system /tmp
 
     post_code(0x60);
-    if (have_mbi && gfx_init(mb_info) == 0) {
+    // v0.6.10：fallback/MB1 路径（无 multiboot2 信息）也尝试点亮屏幕——
+    // gfx_init 传 0 时跳过 tag 扫描，直接走 Bochs DISPI 直设（N5 修复）
+    if (gfx_init(have_mbi ? mb_info : 0) == 0) {
         console_puts("[GFX] Framebuffer console active on screen.\n");
         console_puts("[GFX] Serial (COM1) remains active for scripting.\n");
     }

@@ -56,6 +56,14 @@ static void pmm_common(uint64_t avail_top) {
     total_pages = (uint32_t)(avail_top / PAGE_SIZE);
     if (total_pages > MAX_PAGES) total_pages = MAX_PAGES;
 
+    // v0.6.10 N3：管理范围不得超过静态 1:1 映射（128MB，VMM_STATIC_MAP_BYTES）。
+    // 内核访问物理地址依赖 1:1 映射，超出范围的页分配了也无法安全访问；
+    // 动态页表护栏同样要求页表自身 <128MB。大内存机器上封顶并提示。
+    if (avail_top > VMM_STATIC_MAP_BYTES) {
+        total_pages = VMM_STATIC_MAP_BYTES / PAGE_SIZE;
+        console_puts("[PMM] avail top clamped to 128MB static 1:1 map\n");
+    }
+
     // 2) 保留 0-1MB（实模式区、VGA、BIOS 数据）
     reserve_range(0, 0x100000);
 

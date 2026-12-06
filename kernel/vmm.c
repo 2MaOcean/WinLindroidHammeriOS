@@ -21,7 +21,8 @@ void vmm_init(void) {
     // 1. 清空页目录：读写位保留，其余未映射
     for (int i = 0; i < 1024; i++) page_directory[i] = 0x00000002;
 
-    // 2. 建 64MB 的 1:1 恒等映射（第 0..15 张页表）
+    // 2. 建 128MB 的 1:1 恒等映射（32 张页表 × 4MB；v0.6.10 修正过时注释：
+    //    旧注释写 64MB/16 张与实际 TABLE_COUNT=32 不符，误导了 N3 排查）
     for (uint32_t t = 0; t < TABLE_COUNT; t++) {
         for (uint32_t i = 0; i < 1024; i++) {
             page_tables[t][i] = ((t * 1024 + i) * 0x1000) | PAGE_PRESENT | PAGE_RW;

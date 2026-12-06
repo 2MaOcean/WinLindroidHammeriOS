@@ -1,7 +1,7 @@
 # WinLindroidHammeriOS
 
 > 一个从零开始的自主操作系统项目（非 Linux/BSD 发行版、非套壳）。
-> 当前版本：**v0.6.9-beta（P3 用户态）** — 32 位 x86 可启动内核（BIOS+UEFI hybrid ISO）+ VBE 图形控制台 + **Ring3 用户程序** + RAMFS + 五级权限模型 + ATA 识别。
+> 当前版本：**v0.6.10-beta（P3 bootfix）** — 32 位 x86 可启动内核（BIOS+UEFI hybrid ISO）+ VBE 图形控制台 + **Ring3 用户程序** + RAMFS + 五级权限模型 + ATA 识别。
 
 > 注意：此项目由 AI 生成，人类负责方向、测试与验收。
 

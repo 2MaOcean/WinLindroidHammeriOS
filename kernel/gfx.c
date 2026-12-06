@@ -291,9 +291,12 @@ static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
 int gfx_init(uint32_t mbi_addr) {
     active = 0;
 
-    // 路径 1：bootloader 交接（Multiboot2 framebuffer tag）
+    // 路径 1：bootloader 交接（Multiboot2 framebuffer tag）。
+    // mbi_addr=0 表示无 multiboot 信息（fallback/PVH/MB1 路径），
+    // 跳过 tag 扫描直接走路径 2 DISPI 直设（v0.6.10 N5 修复）
     uint8_t* mbi = (uint8_t*)mbi_addr;
     struct multiboot_tag_framebuffer* tfb = 0;
+    if (mbi_addr) {
     struct multiboot_tag* tag = (struct multiboot_tag*)(mbi + 8);
     while (tag->type != MULTIBOOT_TAG_TYPE_END) {
         if (tag->type == MULTIBOOT_TAG_TYPE_FRAMEBUFFER) {
@@ -302,9 +305,10 @@ int gfx_init(uint32_t mbi_addr) {
         }
         tag = (struct multiboot_tag*)((uint8_t*)tag + ((tag->size + 7) & ~7)); // 按 size 跳（8 对齐）
     }
+    } // if (mbi_addr)
 
     if (tfb && tfb->framebuffer_addr) {
-        console_puts("[GFX] bootloader fb tag: addr=0x");
+        console_puts("[GFX] bootloader fb tag: addr=");
         console_puthex32((uint32_t)tfb->framebuffer_addr);
         console_puts(" ");
         console_put_dec(tfb->framebuffer_width);

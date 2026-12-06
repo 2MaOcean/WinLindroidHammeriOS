@@ -33,6 +33,11 @@ jobs:
           grep -q "exited with code 0" qemu.log
           grep -q "\[ATA\] primary" qemu.log
           grep -q "wrote+verified" qemu.log
+          grep -q "\[GFX\] Framebuffer console active" qemu.log
+          # v0.6.10 回归防线：boot.S 段加载曾摧毁 magic(eax 低16位)导致
+          # 永远走 fallback——禁止 unknown/fallback 字样
+          ! grep -q "unknown boot protocol" qemu.log
+          ! grep -q "fallback" qemu.log
           ! grep -q "FATAL" qemu.log
       - name: Upload ISO
         uses: actions/upload-artifact@v4
