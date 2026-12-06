@@ -1,7 +1,7 @@
 # WinLindroidHammeriOS
 
 > 一个从零开始的自主操作系统项目（非 Linux/BSD 发行版、非套壳）。
-> 当前版本：**v0.6.14-beta（P3 ELF应用）** — 32 位 x86 可启动内核（BIOS+UEFI hybrid ISO）+ VBE 图形控制台 + **Ring3 用户程序** + RAMFS + 五级权限模型 + ATA 识别。
+> 当前版本：**v0.6.14-beta（P3 ELF应用）** — 32 位 x86 可启动内核（BIOS+UEFI hybrid ISO）+ VBE 图形控制台 + **Ring3 多任务用户程序 + ELF 加载器** + RAMFS + 五级权限模型 + ATA 读写。
 
 > 注意：此项目由 AI 生成，人类负责方向、测试与验收。
 
@@ -10,7 +10,7 @@
 - **启动**：i386 Multiboot2 + GRUB，BIOS/ Legacy 启动；GRUB 菜单 3 秒超时
 - **中断体系**：GDT / IDT（256 项）/ PIC 重映射 / PIT 100Hz 时钟；CPU 异常捕获（页故障会打印 CR2 故障地址）
 - **控制台（双输出）**：VBE framebuffer 1024x768x32 图形控制台（8x16 位图字体、光标、滚动、清屏）+ 串口 COM1（115200，脚本自动化）；内容一致，fb 不可用时自动回落串口
-- **输入**：PS/2 键盘（US 布局 + Shift）与串口默认双源可用；`input` 命令可切换
+- **输入**：PS/2 键盘（US 布局 + Shift，IRQ1 中断驱动）与串口（IRQ4 中断驱动，v0.6.14）双源可用；`input` 命令可切换
 - **物理内存管理（PMM）**：解析 Multiboot2 内存映射，精确保留 BIOS 区、内核映像、multiboot 信息区；位图分配器
   - v0.3 修复 v0.2 缺陷：旧版从 1MB 起分配，而内核恰好加载在 1MB，堆初始化会踩进内核代码段
 - **虚拟内存（VMM）**：开启分页，低 1GB 恒等映射；提供 `vmm_map_page` 动态映射接口
@@ -23,14 +23,14 @@
   - `/system` 目录仅 Root 及以上可写（属主模型）；Admin 可写其余全部
   - 降权无门槛：`enter-restricted` 任何等级可进入
   - 审计日志：权限变更 + 文件操作的权限类拒绝，`audit` 命令查看
-- **系统调用**：int 0x80 门（Ring3 可触发）；SYS_PUTCHAR / SYS_GETCHAR / SYS_UPTIME / SYS_EXIT（无调度器往返）/ SYS_WRITE（用户缓冲→控制台）
-- **用户程序（Ring3）**：内置 `hello`（打印+退出）与 `echo`（交互回显）两个汇编程序；`user [hello|echo]` 加载到 0x00400000 运行，`ps` 查看进程表
-- **进程表**：静态槽位（pid/状态/退出码），`ps` 可见；抢占调度地基已挂接（单任务空转）
+- **系统调用**：int 0x80 门（Ring3 可触发）；SYS_PUTCHAR / SYS_GETCHAR / SYS_UPTIME / SYS_EXIT / SYS_WRITE（用户缓冲→控制台）
+- **用户程序（Ring3）**：协作式多任务（v0.6.12）——user 程序跑在独立内核任务栈，退出经 switch_to 自动回到 shell；程序来源：内置 `hello`/`echo`（裸机器码）或 **RAMFS ELF32**（v0.6.13/14：`user hello.elf` / `user echo.elf`，启动预置 /bin，ELF32/i386/EXEC 校验 + PT_LOAD 流式映射）；`ps` 查看进程表（ZOMBIE 留档退出码）
+- **进程表**：静态槽位（pid/状态/退出码），`ps` 可见；抢占时间片调度地基保留（协作式当前不激活）
 - **CI**：push 自动构建并上传 ISO artifact；打 `v*` tag 自动构建并发布 GitHub Release（附 SHA256）
 
 ## 尚不支持（诚实声明）
 
-- 图形界面、网络栈、多核/SMP、用户态进程与真实沙盒
+- 图形界面、网络栈、多核/SMP、抢占式时间片调度、持久化文件系统（当前 RAMFS 重启即失）、用户程序崩溃回收（Ring3 异常仍 FATAL 停机）
 - Windows exe / macOS app / Linux deb / Android apk / 鸿蒙 / iOS 应用兼容层
 - arm64 / RISC-V / LoongArch 等多架构（当前仅 i386）
 - 真实认证（`unlock-superroot` 为演示口令，非密钥文件/硬件密钥）
