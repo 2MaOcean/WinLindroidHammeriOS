@@ -26,13 +26,27 @@ jobs:
       - name: Smoke test (QEMU)
         run: |
           sudo apt-get install -y qemu-system-x86
-          (sleep 20; printf "help\r\nuser\r\nver\r\n") | timeout 180 \
-            qemu-system-i386 -cdrom build/wlhios.iso -display none \
-            -serial stdio -monitor none -no-reboot > qemu.log || true
-          tail -30 qemu.log
+          mkfifo /tmp/cin
+          (tail -f /tmp/cin | timeout 280 qemu-system-i386 -cdrom build/wlhios.iso -hda /tmp/disk.img -m 64 -display none -vga std -serial stdio > qemu.log 2>&1) &
+          # 同步等待 + 分批喂（与 build-iso.yml 同因：TCG 批量灌入丢字节）
+          truncate -s 8M /tmp/disk.img
+          for i in $(seq 1 90); do grep -q "shell ready" qemu.log && break; sleep 1; done
+          printf 'help\r\nver\r\n' > /tmp/cin; sleep 8
+          printf 'ata\r\natawrite 1000 hello-disk\r\n' > /tmp/cin; sleep 12
+          printf 'user\r\n' > /tmp/cin; sleep 10
+          printf 'ps\r\n' > /tmp/cin; sleep 6
+          printf 'user hello.elf\r\n' > /tmp/cin; sleep 10
+          printf 'user echo.elf\r\n' > /tmp/cin; sleep 6
+          printf 'ok\r\n' > /tmp/cin; sleep 6
+          printf 'ps\r\n' > /tmp/cin; sleep 6
+          pkill -f qemu-system || true
+          tail -40 qemu.log
           grep -q "Kernel init complete" qemu.log
           grep -q "Hello from Ring 3" qemu.log
           grep -q "exited with code 0" qemu.log
+          grep -q "ZOMBIE" qemu.log
+          grep -q "RAMFS ELF program" qemu.log
+          ! grep -q "FATAL" qemu.log
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
