@@ -103,7 +103,10 @@ static void cmd_echo(char* args) {
     //   echo hello > f world  →  f = "hello world"
     //   echo > f text         →  f = "text"（边缘语法同样正确）
     // 覆盖(>)与追加(>>)时文本尾自动补 '\n'。
-    char text[112];
+    // v0.6.3:text 上限 112→252(v0.6.2 的 111 截断无提示,实测回归);
+    // 收集时超限置 truncated 标志,统一响铃+提示(旧提示位置在收集前,永不触发)。
+    char text[252];
+    int truncated = 0;
     int tl = 0;
     int redirect = 0; // 0 无 1 覆盖 2 追加
     char* fptr = 0;
@@ -129,11 +132,20 @@ static void cmd_echo(char* args) {
             if (*p == ' ') { *p = '\0'; p++; }
             if (len && tl < (int)sizeof(text) - 1) {
                 if (tl) text[tl++] = ' ';
-                for (int i = 0; i < len && tl < (int)sizeof(text) - 1; i++) text[tl++] = tok[i];
+                int copied = 0;
+                for (; copied < len && tl < (int)sizeof(text) - 1; copied++) text[tl++] = tok[copied];
+                if (copied < len) truncated = 1; // token 未装完
+            } else if (len) {
+                truncated = 1; // 整个 token 都放不下了
             }
         }
     }
     text[tl] = '\0';
+
+    if (truncated) {
+        console_putc('\a');
+        console_puts("[echo: text truncated at 251 chars]\n");
+    }
 
     if (!redirect) {
         console_puts(text);
@@ -149,7 +161,7 @@ static void cmd_echo(char* args) {
     }
 
     // POSIX echo 语义：输出自带换行，写文件时文本尾自动补 '\n'
-    char line[128];
+    char line[256]; // text[252] + '\n' + 余量
     int wl = tl;
     if (wl > (int)sizeof(line) - 2) wl = (int)sizeof(line) - 2;
     for (int i = 0; i < wl; i++) line[i] = text[i];
@@ -229,7 +241,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.6.2-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.6.3-beta (P3 ata) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
