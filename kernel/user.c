@@ -29,6 +29,8 @@ static const user_prog_t k_progs[] = {
 
 static volatile int g_in_user = 0;
 static int g_exit_code = 0;
+// 本次运行的代码/栈物理页（退出后 user_cleanup 统一回收，防泄漏）
+static uint32_t g_code_phys = 0, g_stack_phys = 0;
 // 汇编（boot/enter_user.asm）写入的内核恢复点与 GPR 镜像
 //（顺序对齐 pushad: edi,esi,ebp,orig_esp,ebx,edx,ecx,eax）
 uint32_t user_resume_eip = 0;
@@ -72,6 +74,7 @@ int user_start(const char* name) {
         }
     }
     for (uint32_t i = 0; i < prog->size; i++) code[i] = prog->bin[i];
+    g_code_phys = (uint32_t)code;
 
     // 用户栈页（映射到用户空间顶）
     uint8_t* st = (uint8_t*)pmm_alloc_page();
@@ -80,6 +83,7 @@ int user_start(const char* name) {
         pmm_free_page(code);
         return -1;
     }
+    g_stack_phys = (uint32_t)st;
     if (vmm_map_page(USER_STACK_TOP & ~0xFFFu, (uint32_t)st, 1) != 0) {
         console_puts("[USER] map user stack failed\n");
         pmm_free_page(code);
@@ -114,4 +118,20 @@ void user_exit_return(registers_t* regs) {
     // 也不再停机（N2/D5 停机语义终结）。proc_notify_exit 标 ZOMBIE 后
     // switch_to 切回 shell 的 spawn 切换点，本调用不返回。
     proc_notify_exit(g_exit_code);
+}
+
+// v0.6.12：user 程序退出后回收其代码页/栈页（映射解除+物理页归还）。
+// 由 proc_spawn_user 在切回 shell 后调用；此前每次 spawn 泄漏 2 页，
+// 多任务下重复 spawn 会累积（长稳必现）
+void user_cleanup(void) {
+    if (g_code_phys) {
+        uint32_t p = vmm_unmap_page(USER_CODE_VIRT);
+        if (p) pmm_free_page((void*)p);
+        g_code_phys = 0;
+    }
+    if (g_stack_phys) {
+        uint32_t p = vmm_unmap_page(USER_STACK_TOP & ~0xFFFu);
+        if (p) pmm_free_page((void*)p);
+        g_stack_phys = 0;
+    }
 }

@@ -44,6 +44,24 @@ void vmm_init(void) {
     console_puts(" MB.\n");
 }
 
+// 解除虚拟页映射并返回原物理页地址（供 caller pmm_free_page 回收）。
+// 返回 0 = 该虚拟页本就未映射或越界。v0.6.12：user 程序退出回收用
+uint32_t vmm_unmap_page(uint32_t virt) {
+    if (virt & (PAGE_SIZE - 1)) return 0;
+    uint32_t t = virt / 0x400000;
+    uint32_t i = (virt % 0x400000) / 0x1000;
+    if (t >= 1024) return 0;
+    if (!(page_directory[t] & PAGE_PRESENT)) return 0;
+    uint32_t* pte = (t < TABLE_COUNT)
+        ? &page_tables[t][i]
+        : (uint32_t*)(page_directory[t] & ~0xFFFu) + i;
+    if (!(*pte & PAGE_PRESENT)) return 0;
+    uint32_t phys = *pte & ~0xFFFu;
+    *pte = 0;
+    __asm__ volatile("invlpg (%0)" :: "r"(virt) : "memory");
+    return phys;
+}
+
 int vmm_map_page(uint32_t virt, uint32_t phys, int user) {
     if (phys & (PAGE_SIZE - 1)) return -1; // 物理页必须 4KB 对齐
     uint32_t t = virt / 0x400000;          // 4MB 目录项

@@ -93,6 +93,7 @@ int proc_spawn_user(const char* name) {
     // 切回 shell：任务 1 已在 SYS_EXIT 中标记 ZOMBIE 并记录退出码。
     // stub 对所有中断 cli，切回后必须恢复 IF，否则 PIT/键盘全停。
     __asm__ volatile("sti");
+    user_cleanup(); // 回收本次 user 程序的代码/栈页(防多任务重复 spawn 泄漏)
     return p->pid;
 }
 

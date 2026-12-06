@@ -12,6 +12,8 @@ void vmm_init(void);
 // 将物理页映射到虚拟地址；user=1 时页标记 U/S（Ring3 可访问，
 // 同步置位所在 PDE）。返回 0 成功，-1 失败（越界/无页表内存）
 int vmm_map_page(uint32_t virt, uint32_t phys, int user);
+// 解除映射并返回原物理页(0=未映射);caller 负责回收该物理页
+uint32_t vmm_unmap_page(uint32_t virt);
 uint32_t vmm_get_mapped_mb(void); // 已映射的内存大小（MB），用于启动打印
 
 #endif
