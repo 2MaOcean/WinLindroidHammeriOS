@@ -4,8 +4,9 @@
 #include "vmm.h"
 #include "pmm.h"
 #include "console.h"
+#include "proc.h"
 
-// Ring3 用户程序加载与往返（无调度器的最小实现）：
+// Ring3 用户程序加载与往返（v0.6.11 起任务式切换）：
 //   进入：enter_user_mode（汇编 iret 到 Ring3），同时保存内核返回点
 //   返回：用户 int 0x80 SYS_EXIT 时，syscall 层调 user_exit_return
 //         伪造中断帧 iret 回内核（汇编保存的 resume 点），退出码带回
@@ -92,29 +93,25 @@ int user_start(const char* name) {
     g_in_user = 1;
     g_exit_code = 0;
 
-    // 一次性进入 Ring3；SYS_EXIT 时从内核伪造帧跳回这一行之后
+    // 进入 Ring3；SYS_EXIT 时 handler 直接 switch_to 切回 shell 任务
+    //（本函数与调用者的帧留在任务栈上不再使用，正常不会返回到这里）
     enter_user_mode(USER_CODE_VIRT, USER_STACK_TOP);
 
+    // 防御路径（协作式切换下不可达）：
     g_in_user = 0;
-    console_puts("[USER] program '");
-    console_puts(prog->name);
-    console_puts("' exited with code ");
-    console_put_dec((uint32_t)g_exit_code);
-    console_puts("\n");
     return 0;
 }
 
 void user_exit_return(registers_t* regs) {
     if (!g_in_user) return; // 非用户态的 SYS_EXIT 忽略
     g_exit_code = (int)regs->ebx;
+    g_in_user = 0;
     console_puts("[USER] program exited with code ");
     console_put_dec((uint32_t)g_exit_code);
     console_puts(".\n");
-    // 单任务演示:无调度器,返回 shell 需要 GPR/帧全量往返
-    //(v0.6.3-v0.6.5 实测该路径反复出问题),诚实地干净停机。
-    // 多任务调度器落地后改为恢复到 shell。
-    console_puts("[SYS] Single-task demo: system halted. (scheduler pending)\n");
     console_flush();
-    __asm__ volatile("cli; hlt");
-    for(;;) __asm__ volatile("hlt"); // 双保险
+    // v0.6.11 P3：任务式切换回 shell——不再依赖 GPR/帧往返（v0.6.5 难题），
+    // 也不再停机（N2/D5 停机语义终结）。proc_notify_exit 标 ZOMBIE 后
+    // switch_to 切回 shell 的 spawn 切换点，本调用不返回。
+    proc_notify_exit(g_exit_code);
 }

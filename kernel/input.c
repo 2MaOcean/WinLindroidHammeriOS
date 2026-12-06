@@ -1,4 +1,5 @@
 #include "input.h"
+#include "console.h"
 #include "types.h"
 
 #define INPUT_BUF_SIZE 256
@@ -29,6 +30,12 @@ void input_push(char c) {
 uint32_t input_get_drops(void) { return g_drops; }
 
 char input_getchar(void) {
+    if (head == tail) {
+        // v0.6.12 P3 多任务：shell 主循环切走后无人轮询串口，user 程序
+        // GETCHAR 时在此直接拉取串口字节（键盘本就 IRQ1 中断驱动不受影响）
+        char sc = console_getchar();
+        if (sc) input_push(sc);
+    }
     if (head == tail) return 0;
     char c = buffer[tail];
     tail = (tail + 1) % INPUT_BUF_SIZE;

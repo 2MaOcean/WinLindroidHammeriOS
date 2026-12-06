@@ -24,9 +24,13 @@ typedef struct {
     int exit_code;      // ZOMBIE 时的退出码
 } proc_t;
 
-// 登记并运行内置 Ring3 程序（复用 user_start 的加载/往返）；
+// 登记并运行内置 Ring3 程序（v0.6.11 起任务式：shell 切出→user 任务
+// 独立内核栈运行→SYS_EXIT 切回 shell；退出码经 proc 表带回）；
 // 返回进程 pid，-1 = 表满或参数未知
 int proc_spawn_user(const char* name);
+// user 程序退出时由 SYS_EXIT handler 调用：
+// 标记 ZOMBIE + 记退出码，然后 switch_to 切回 shell（不返回）
+void proc_notify_exit(int code);
 // ps 输出：表内所有非 UNUSED 槽位
 void proc_list(void);
 // 当前运行任务（无任务返回 0）

@@ -7,6 +7,8 @@ CFLAGS := -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin -Wall -
 LDFLAGS := -m elf_i386 -T linker.ld
 
 # 自动收集 kernel/ 下的 C 源文件，新增 .c 无需改 Makefile
+# v0.6.12: 头文件全依赖(此前 version.h 改动不触发重编,banner/ver 混代)
+HDRS := $(wildcard include/*.h)
 CSRC := $(wildcard kernel/*.c)
 COBJ := $(patsubst kernel/%.c,build/%.o,$(CSRC))
 AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o build/enter_user.asm.o build/switch_task.asm.o
@@ -18,7 +20,7 @@ build:
 >mkdir -p build
 
 # 内核 C 源
-build/%.o: kernel/%.c | build
+build/%.o: kernel/%.c $(HDRS) | build
 >$(CC) $(CFLAGS) -c $< -o $@
 
 # user.c 内嵌用户程序二进制（生成头必须先于编译产出；依赖在下方双程序规则处声明）
