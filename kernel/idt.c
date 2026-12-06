@@ -58,7 +58,7 @@ extern void isr0(); extern void isr1(); extern void isr2(); extern void isr3(); 
 extern void isr8(); extern void isr9(); extern void isr10(); extern void isr11(); extern void isr12(); extern void isr13(); extern void isr14(); extern void isr15();
 extern void isr16(); extern void isr17(); extern void isr18(); extern void isr19(); extern void isr20(); extern void isr21(); extern void isr22(); extern void isr23();
 extern void isr24(); extern void isr25(); extern void isr26(); extern void isr27(); extern void isr28(); extern void isr29(); extern void isr30(); extern void isr31();
-extern void isr32(); extern void isr33(); extern void isr128();
+extern void isr32(); extern void isr33(); extern void isr36(); extern void isr128();
 
 static const char *exception_messages[] = {
     "Division By Zero", "Debug", "Non Maskable Interrupt", "Breakpoint",
@@ -105,6 +105,7 @@ void idt_handler(registers_t *regs) {
         proc_schedule_tick(); // 抢占调度挂钩（单任务时快速返回）
     }
     else if (regs->int_no == 33) { keyboard_interrupt_handler(); }
+    else if (regs->int_no == 36) { serial_interrupt_handler(); } // IRQ4 串口
     else if (regs->int_no == 128) { syscall_handler(regs); }
 
     if (regs->int_no >= 40) outb(0xA0, 0x20);
@@ -127,6 +128,7 @@ void idt_init(void) {
 
     idt_set_gate(32, (uint32_t)isr32, 0x08, 0x8E);
     idt_set_gate(33, (uint32_t)isr33, 0x08, 0x8E);
+    idt_set_gate(36, (uint32_t)isr36, 0x08, 0x8E); // IRQ4 串口接收（v0.6.14）
     idt_set_gate(128, (uint32_t)isr128, 0x08, 0xEE); // Ring3 可触发的系统调用门
 
     __asm__ volatile("lidt (%0)"::"r"(&idtp));

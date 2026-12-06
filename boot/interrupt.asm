@@ -54,6 +54,7 @@ ISR_NOERR 31
 ; 硬件中断 (32, 33, 128)
 ISR_NOERR 32
 ISR_NOERR 33
+ISR_NOERR 36   ; IRQ4 串口接收（v0.6.14）
 ISR_NOERR 128
 
 global isr_common_stub

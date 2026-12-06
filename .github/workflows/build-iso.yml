@@ -21,34 +21,44 @@ jobs:
           objdump -d build/wlhios-kernel.elf > build/kernel.asm
           nm -n build/wlhios-kernel.elf > build/kernel.syms
       - name: Smoke test (QEMU)
-        run: |
-          sudo apt-get install -y qemu-system-x86
-          truncate -s 8M /tmp/disk.img
-          (sleep 20; printf 'help\r\nver\r\nata\r\nataread 0\r\natawrite 1000 hello-disk\r\nataread 1000\r\nuser\r\nps\r\nuser hello.elf\r\nuser echo.elf\r\nok\r\nps\r\n') | timeout 240 \
-            qemu-system-i386 -cdrom build/wlhios.iso -drive file=/tmp/disk.img,format=raw,if=ide -display none \
-            -serial stdio -monitor none -no-reboot > qemu.log || true
-          tail -40 qemu.log
-          grep -q "Kernel init complete" qemu.log
-          grep -q "Hello from Ring 3" qemu.log
-          grep -q "exited with code 0" qemu.log
-          grep -q "\[ATA\] primary" qemu.log
-          grep -q "wrote+verified" qemu.log
-          grep -q "\[GFX\] Framebuffer console active" qemu.log
-          # v0.6.10 回归防线：boot.S 段加载曾摧毁 magic(eax 低16位)导致
-          # 永远走 fallback——禁止 unknown/fallback 字样
-          grep -q "multiboot2 ok" qemu.log
-          # v0.6.12 P3 多任务：user 退出回 shell（停机语义终结）
-          grep -q "exited with code 0" qemu.log
-          grep -q "ZOMBIE" qemu.log
-          grep -q "echo>" qemu.log
-          grep -q "RAMFS ELF program" qemu.log
-          grep -q "elfecho>" qemu.log
-          grep -c "ZOMBIE" qemu.log | grep -qv "^0$"
-          ! grep -q "Single-task demo" qemu.log
-          ! grep -q "unknown boot protocol" qemu.log
-          ! grep -q "fallback" qemu.log
-          ! grep -q "FATAL" qemu.log
-      - name: Upload ISO
+    run: |
+      sudo apt-get install -y qemu-system-x86
+      truncate -s 8M /tmp/disk.img
+      mkfifo /tmp/cin
+      (tail -f /tmp/cin | timeout 280 qemu-system-i386 -cdrom build/wlhios.iso -hda /tmp/disk.img -m 64 -display none -vga std -serial stdio > qemu.log 2>&1) &
+      # 同步等待 shell ready（TCG 下 GRUB 计时不稳，固定 sleep 不可靠）
+      for i in $(seq 1 90); do grep -q "shell ready" qemu.log && break; sleep 1; done
+      # 分批喂命令（TCG 串口输出慢 + 16B FIFO，批量灌入会丢字节——实测）
+      printf 'help\r\nver\r\n' > /tmp/cin; sleep 8
+      printf 'ata\r\natawrite 1000 hello-disk\r\n' > /tmp/cin; sleep 12
+      printf 'user\r\n' > /tmp/cin; sleep 10
+      printf 'ps\r\n' > /tmp/cin; sleep 6
+      printf 'user hello.elf\r\n' > /tmp/cin; sleep 10
+      printf 'user echo.elf\r\n' > /tmp/cin; sleep 6
+      printf 'ok\r\n' > /tmp/cin; sleep 6
+      printf 'ps\r\n' > /tmp/cin; sleep 6
+      pkill -f qemu-system || true
+      tail -40 qemu.log
+      grep -q "Kernel init complete" qemu.log
+      grep -q "Hello from Ring 3" qemu.log
+      grep -q "exited with code 0" qemu.log
+      grep -q "\[ATA\] primary" qemu.log
+      grep -q "wrote+verified" qemu.log
+      grep -q "\[GFX\] Framebuffer console active" qemu.log
+      # v0.6.10 回归防线：boot.S 段加载曾摧毁 magic(eax 低16位)导致
+      # 永远走 fallback——禁止 unknown/fallback 字样
+      grep -q "multiboot2 ok" qemu.log
+      # v0.6.12 P3 多任务：user 退出回 shell（停机语义终结）
+      grep -q "ZOMBIE" qemu.log
+      # v0.6.13/14 P3 ELF loader：RAMFS ELF 程序 + 第二程序
+      grep -q "RAMFS ELF program" qemu.log
+      grep -q "elfecho>" qemu.log
+      ! grep -q "Single-task demo" qemu.log
+      ! grep -q "unknown boot protocol" qemu.log
+      ! grep -q "fallback" qemu.log
+      ! grep -q "FATAL" qemu.log
+
+  - name: Upload ISO
         uses: actions/upload-artifact@v4
         with:
           name: wlhios-iso

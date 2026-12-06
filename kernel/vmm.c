@@ -103,8 +103,11 @@ int vmm_map_page(uint32_t virt, uint32_t phys, int user) {
         }
         for (int j = 0; j < 1024; j++) pt[j] = 0;
         page_directory[t] = ((uint32_t)pt) | PAGE_PRESENT | PAGE_RW | user_bit;
-        // PDE 变更需刷新 TLB：重载 CR3
-        __asm__ volatile("mov %0, %%cr3" :: "r"(page_directory));
+        // PDE 变更需刷新 TLB：重载 CR3。
+        // 必须带 "memory" clobber：否则 O2 可能重排后续 PTE 写/invlpg，
+        // invlpg 先于 PTE 写执行时 TLB 永久缓存 not-present（fb 绘制
+        // #PF@0xE0010000 实锤，v0.6.13 侥幸未触发）
+        __asm__ volatile("mov %0, %%cr3" :: "r"(page_directory) : "memory");
     }
     uint32_t* pt = (uint32_t*)(page_directory[t] & 0xFFFFF000);
     pt[i] = phys | PAGE_PRESENT | PAGE_RW | user_bit;

@@ -15,5 +15,8 @@ void console_get_stats(uint32_t* tx, uint32_t* waits, uint32_t* hlts);
 // 新增：专门用于串口输入的轮询
 char console_getchar(void);
 void console_poll_input(void);
+// IRQ4 串口接收中断(v0.6.14):读空 FIFO 推入输入队列
+void serial_interrupt_handler(void);
+uint32_t serial_irq_count(void);
 
 #endif

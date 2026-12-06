@@ -15,13 +15,39 @@ static inline uint8_t inb(uint16_t port) {
 }
 
 static void serial_init(void) {
-    outb(SERIAL_PORT + 1, 0x00);
+    outb(SERIAL_PORT + 1, 0x00); // 关中断期间完成波特率配置
     outb(SERIAL_PORT + 3, 0x80);
     outb(SERIAL_PORT + 0, 0x01);
     outb(SERIAL_PORT + 1, 0x00);
     outb(SERIAL_PORT + 3, 0x03);
     outb(SERIAL_PORT + 2, 0xC7);
     outb(SERIAL_PORT + 4, 0x0B);
+    // v0.6.14：开接收中断（IER bit0）——多任务后 shell 主循环不再轮询
+    // 串口，突发输入（CI 批量喂命令/用户粘贴）靠 IRQ4 中断收进队列，
+    // 否则 16B 硬件 FIFO 溢出丢字节（v0.6.14 CI 冒烟实锤）
+    outb(SERIAL_PORT + 1, 0x01);
+}
+
+// IRQ4(int 36)：串口接收。读空 FIFO 推入输入队列；
+// keyboard-only 模式沿用"串口回车紧急恢复"语义（多任务下 shell 不再
+// 轮询，此逻辑必须在中断里做）
+static uint32_t g_serial_irqs = 0;
+static uint32_t g_serial_rx = 0;   // IRQ4 收到的总字节数
+uint32_t serial_irq_count(void) { return g_serial_irqs; }
+uint32_t serial_rx_count(void) { return g_serial_rx; }
+void serial_interrupt_handler(void) {
+    g_serial_irqs++;
+    while (inb(SERIAL_PORT + 5) & 1) {
+        char c = (char)inb(SERIAL_PORT);
+        g_serial_rx++;
+        if (input_source_active(INPUT_SRC_SERIAL)) {
+            input_push(c);
+        } else if (c == '\r' || c == '\n') {
+            input_set_source(INPUT_SRC_BOTH);
+            input_push('\n');
+        }
+        // keyboard-only 下的其他串口字节：丢弃（与轮询版行为一致）
+    }
 }
 
 // 当前 EFLAGS 的 IF 位（中断是否开启）
@@ -134,8 +160,7 @@ void console_poll_input(void) {
         }
         return;
     }
-    char c = console_getchar();
-    if (c != 0) {
-        input_push(c); // 统一送入输入子系统
-    }
+    // v0.6.14：串口字节由 IRQ4 中断统一收（本函数的串口轮询已退役——
+    // 与中断并发读同一 RBR 会产生重复/垃圾字节，命令重复执行实锤）。
+    // keyboard-only 的紧急恢复也在中断 handler 内完成。
 }

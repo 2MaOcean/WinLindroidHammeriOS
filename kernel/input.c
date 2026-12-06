@@ -30,12 +30,9 @@ void input_push(char c) {
 uint32_t input_get_drops(void) { return g_drops; }
 
 char input_getchar(void) {
-    if (head == tail) {
-        // v0.6.12 P3 多任务：shell 主循环切走后无人轮询串口，user 程序
-        // GETCHAR 时在此直接拉取串口字节（键盘本就 IRQ1 中断驱动不受影响）
-        char sc = console_getchar();
-        if (sc) input_push(sc);
-    }
+    // v0.6.14：串口字节一律由 IRQ4 中断收进队列（单消费者）。
+    // 此前的 console_getchar 拉取与中断并发读同一 RBR——poll 取走后
+    // 中断再读会重复、中断取走后 poll 重复读垃圾（命令重复执行实锤）
     if (head == tail) return 0;
     char c = buffer[tail];
     tail = (tail + 1) % INPUT_BUF_SIZE;
