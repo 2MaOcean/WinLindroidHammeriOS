@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.12-beta (P3 multitask)"
+#define WLH_VERSION "v0.6.13-beta (P3 elfloader)"
 
 #endif

@@ -25,6 +25,14 @@ build/%.o: kernel/%.c $(HDRS) | build
 
 # user.c 内嵌用户程序二进制（生成头必须先于编译产出；依赖在下方双程序规则处声明）
 
+# P3 ELF loader 演示程序：标准 ELF32 可执行 → 内嵌头 → RAMFS /bin/hello.elf
+build/hello_elf.o: user/hello_elf.S | build
+>$(NASM) -f elf32 -o $@ $<
+build/hello.elf: build/hello_elf.o | build
+>$(LD) -m elf_i386 -Ttext=0x00400000 -e _start -s -o $@ build/hello_elf.o
+build/hello_elf_bin.h: build/hello.elf | build
+>python3 tools/bin2h.py build/hello.elf hello_elf_bin > $@
+
 # 内核汇编入口
 build/%.asm.o: boot/%.asm | build
 >$(NASM) -f elf32 $< -o $@
@@ -47,9 +55,9 @@ build/hello_bin.h: build/hello.bin
 build/echo_bin.h: build/echo.bin
 >python3 tools/bin2h.py build/echo.bin echo_bin > $@
 
-build/user.o: build/hello_bin.h build/echo_bin.h
+build/user.o: build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h
 
-build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h
+build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h
 >$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 iso: build/wlhios-kernel.elf

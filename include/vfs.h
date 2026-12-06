@@ -52,6 +52,8 @@ int vfs_append(fs_node_t* node, const char* data, uint32_t len);  // O(1) 追加
 int vfs_read(fs_node_t* node, char* buf, uint32_t buflen);        // 从头读；返回拷贝字节数
 // 从 offset 读；返回拷贝字节数（0=到文件尾，负=错误）
 int vfs_read_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen);
+// 二进制精确读(不补 \0,不少读)——ELF loader 等二进制用途
+int vfs_read_raw_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen);
 
 void vfs_list(const char* path);          // ls [path]
 int  vfs_set_cwd(const char* path);       // cd；VFS_OK 或错误码

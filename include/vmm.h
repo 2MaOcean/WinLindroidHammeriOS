@@ -14,6 +14,8 @@ void vmm_init(void);
 int vmm_map_page(uint32_t virt, uint32_t phys, int user);
 // 解除映射并返回原物理页(0=未映射);caller 负责回收该物理页
 uint32_t vmm_unmap_page(uint32_t virt);
+// 查询虚拟页映射的物理地址(0=未映射)
+uint32_t vmm_translate(uint32_t virt);
 uint32_t vmm_get_mapped_mb(void); // 已映射的内存大小（MB），用于启动打印
 
 #endif

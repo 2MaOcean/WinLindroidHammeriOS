@@ -1,4 +1,5 @@
 #include "vfs.h"
+#include "hello_elf_bin.h"
 #include "heap.h"
 #include "console.h"
 
@@ -75,6 +76,27 @@ static fs_block_t* last_block(fs_block_t* b) {
     return b;
 }
 
+// 内部：预置文件（init 专用，直接构建块链，不查权限——权限尚未初始化）
+static int preset_file(fs_node_t* dir, const char* name, const uint8_t* data, uint32_t len) {
+    fs_node_t* f = new_node(name, VFS_FILE);
+    if (!f) return -1;
+    f->owner = PERM_ROOT;
+    fs_block_t* head = 0, *tail = 0;
+    uint32_t off = 0, newsz = 0;
+    while (off < len) {
+        fs_block_t* b = (fs_block_t*)kmalloc(sizeof(fs_block_t));
+        if (!b) { while (head) { fs_block_t* n = head->next; kfree(head); head = n; } return -1; }
+        uint32_t can = len - off; if (can > VFS_BLOCK_SIZE) can = VFS_BLOCK_SIZE;
+        for (uint32_t i = 0; i < can; i++) b->data[i] = data[off + i];
+        b->used = can; b->next = 0;
+        if (tail) tail->next = b; else head = b;
+        tail = b; off += can; newsz += can;
+    }
+    f->data = head; f->size = newsz;
+    attach(dir, f);
+    return 0;
+}
+
 void vfs_init(void) {
     // 预置目录树：直接挂链构建（内核自身初始化，绕过用户态权限检查）
     root = new_node("/", VFS_DIR);
@@ -95,6 +117,13 @@ void vfs_init(void) {
     fs_node_t* tmp = new_node("tmp", VFS_DIR);
     tmp->owner = PERM_USER;
     attach(root, tmp);
+
+    // P3：/bin 目录 + 预置 ELF 演示程序（`user hello.elf` 走 ELF loader）
+    fs_node_t* bin = new_node("bin", VFS_DIR);
+    bin->owner = PERM_ROOT;
+    attach(root, bin);
+    if (preset_file(bin, "hello.elf", hello_elf_bin, HELLO_ELF_BIN_SIZE) == 0)
+        console_puts("[VFS] /bin/hello.elf preset (P3 ELF loader)\n");
 
     cwd = user; // 启动即落在 User 家目录
     console_puts("[VFS] RAMFS mounted at / (home/user, system, tmp)\n");
@@ -296,6 +325,34 @@ int vfs_read_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen) {
         b = b->next; // 已读完当前块有效数据则继续下一块
     }
     buf[copied] = '\0';
+    return (int)copied;
+}
+
+// 二进制精确读（不补 '\0'、不少读末字节；ELF loader 等二进制用途）。
+// v0.6.13：vfs_read_at 是文本语义（少读 1 字节补 '\0'），读 52B ELF 头
+// 只得 51B——曾被 P3 loader 撞上，读多少校验多少必败
+int vfs_read_raw_at(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen) {
+    if (!node || node->flags != VFS_FILE || !buf || buflen == 0) return -1;
+    if (offset >= node->size) return 0;
+    if (!node->data) return 0;
+    uint32_t skip = offset / VFS_BLOCK_SIZE;
+    uint32_t in_off = offset % VFS_BLOCK_SIZE;
+    fs_block_t* b = node->data;
+    while (skip && b) { b = b->next; skip--; }
+    if (!b) return 0;
+    uint32_t copied = 0;
+    while (copied < buflen && b) {
+        if (in_off < b->used) {
+            uint32_t n = b->used - in_off;
+            uint32_t cap = buflen - copied;
+            if (n > cap) n = cap;
+            k_memcpy(buf + copied, b->data + in_off, n);
+            copied += n;
+        }
+        in_off = 0;
+        if (copied >= buflen) break;
+        b = b->next;
+    }
     return (int)copied;
 }
 

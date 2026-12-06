@@ -62,6 +62,21 @@ uint32_t vmm_unmap_page(uint32_t virt) {
     return phys;
 }
 
+// 查询虚拟页当前映射的物理地址（未映射/越界返回 0）。
+// v0.6.12 P3：ELF loader 用它避免同页重复映射/重复分配
+uint32_t vmm_translate(uint32_t virt) {
+    if (virt & (PAGE_SIZE - 1)) return 0;
+    uint32_t t = virt / 0x400000;
+    uint32_t i = (virt % 0x400000) / 0x1000;
+    if (t >= 1024) return 0;
+    if (!(page_directory[t] & PAGE_PRESENT)) return 0;
+    uint32_t* pte = (t < TABLE_COUNT)
+        ? &page_tables[t][i]
+        : (uint32_t*)(page_directory[t] & ~0xFFFu) + i;
+    if (!(*pte & PAGE_PRESENT)) return 0;
+    return *pte & ~0xFFFu;
+}
+
 int vmm_map_page(uint32_t virt, uint32_t phys, int user) {
     if (phys & (PAGE_SIZE - 1)) return -1; // 物理页必须 4KB 对齐
     uint32_t t = virt / 0x400000;          // 4MB 目录项
