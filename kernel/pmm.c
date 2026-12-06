@@ -48,10 +48,38 @@ static void reserve_range(uint64_t start, uint64_t end) {
     }
 }
 
-void pmm_init(uint32_t mbi_addr) {
+// 公共初始化：给定可用内存顶部，完成保留与位图设置
+static void pmm_common(uint64_t avail_top) {
     for (uint32_t i = 0; i < MAX_PAGES / 32; i++) bitmap[i] = 0;
     used_pages = 0;
 
+    total_pages = (uint32_t)(avail_top / PAGE_SIZE);
+    if (total_pages > MAX_PAGES) total_pages = MAX_PAGES;
+
+    // 2) 保留 0-1MB（实模式区、VGA、BIOS 数据）
+    reserve_range(0, 0x100000);
+
+    // 3) 保留内核映像（含 .bss 中的页表/位图/栈）
+    reserve_range((uint64_t)(uint32_t)kernel_start, (uint64_t)(uint32_t)kernel_end);
+
+    // 分配从内核之后开始，避免踩到保留区
+    first_free_page = ((uint32_t)kernel_end + PAGE_SIZE - 1) / PAGE_SIZE;
+    if (first_free_page < 256) first_free_page = 256;
+
+    console_puts("[PMM] Managed ");
+    console_put_dec(total_pages * 4 / 1024);
+    console_puts(" MB, reserved ");
+    console_put_dec(used_pages * 4 / 1024);
+    console_puts(" MB, free ");
+    console_put_dec(pmm_get_free_memory() / 1024);
+    console_puts(" MB\n");
+}
+
+void pmm_init_top(uint32_t avail_top_bytes) {
+    pmm_common((uint64_t)avail_top_bytes);
+}
+
+void pmm_init(uint32_t mbi_addr) {
     // 1) 扫描 multiboot2 内存映射：标记非 available 区域
     uint8_t* mbi = (uint8_t*)mbi_addr;
     uint64_t avail_top = 0x100000; // 兜底：GRUB 未给 mmap 时按 ≥1MB 处理
@@ -76,29 +104,10 @@ void pmm_init(uint32_t mbi_addr) {
         tag = (struct multiboot_tag*)((uint8_t*)tag + ((tag->size + 7) & ~7));
     }
 
-    total_pages = (uint32_t)(avail_top / PAGE_SIZE);
-    if (total_pages > MAX_PAGES) total_pages = MAX_PAGES;
-
-    // 2) 保留 0-1MB（实模式区、VGA、BIOS 数据）
-    reserve_range(0, 0x100000);
-
-    // 3) 保留内核映像（含 .bss 中的页表/位图）
-    reserve_range((uint64_t)(uint32_t)kernel_start, (uint64_t)(uint32_t)kernel_end);
-
     // 4) 保留 multiboot 信息区（给足 64KB 裕量）
     reserve_range(mbi_addr & ~(uint32_t)(PAGE_SIZE - 1), (uint64_t)mbi_addr + 0x10000);
 
-    // 分配从内核之后开始，避免踩到保留区
-    first_free_page = ((uint32_t)kernel_end + PAGE_SIZE - 1) / PAGE_SIZE;
-    if (first_free_page < 256) first_free_page = 256;
-
-    console_puts("[PMM] Managed ");
-    console_put_dec(total_pages * 4 / 1024);
-    console_puts(" MB, reserved ");
-    console_put_dec(used_pages * 4 / 1024);
-    console_puts(" MB, free ");
-    console_put_dec(pmm_get_free_memory() / 1024);
-    console_puts(" MB\n");
+    pmm_common(avail_top);
 }
 
 void* pmm_alloc_page(void) {

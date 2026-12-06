@@ -6,7 +6,7 @@ SECTIONS
     /* 内核映像起点（PMM 保留 [kernel_start, kernel_end)） */
     PROVIDE(kernel_start = .);
 
-    .text : ALIGN(4K) { *(.multiboot) *(.text*) }
+    .text : ALIGN(4K) { *(.multiboot) *(.multiboot1) *(.text*) }
     .rodata : ALIGN(4K) { *(.rodata*) }
     .data : ALIGN(4K) { *(.data*) }
 

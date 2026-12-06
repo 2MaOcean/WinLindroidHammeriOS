@@ -28,9 +28,11 @@ static const user_prog_t k_progs[] = {
 
 static volatile int g_in_user = 0;
 static int g_exit_code = 0;
-// 汇编（boot/enter_user.asm）写入的内核恢复点
+// 汇编（boot/enter_user.asm）写入的内核恢复点与 GPR 镜像
+//（顺序对齐 pushad: edi,esi,ebp,orig_esp,ebx,edx,ecx,eax）
 uint32_t user_resume_eip = 0;
 uint32_t user_resume_esp = 0;
+uint32_t user_gpr_mirror[8] = {0};
 
 extern void enter_user_mode(uint32_t entry, uint32_t stack);
 
@@ -112,7 +114,14 @@ void user_exit_return(registers_t* regs) {
     console_puthex32(user_resume_esp);
     console_puts("\n");
     // 伪造中断帧：Ring0 / 进入前保存的内核返回点
+    // 并从 GPR 镜像恢复全部通用寄存器（stub 的 popa 会加载它们）
     regs->ds = 0x10;
+    regs->edi = user_gpr_mirror[0];
+    regs->esi = user_gpr_mirror[1];
+    regs->ebp = user_gpr_mirror[2];
+    regs->ebx = user_gpr_mirror[4];
+    regs->edx = user_gpr_mirror[5];
+    regs->ecx = user_gpr_mirror[6];
     regs->cs = 0x08;
     regs->eflags = 0x202;
     regs->eip = user_resume_eip;

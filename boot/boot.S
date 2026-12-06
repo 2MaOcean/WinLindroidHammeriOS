@@ -1,3 +1,23 @@
+.section .multiboot1
+.align 4
+multiboot1_header_start:
+    .long 0x1BADB002                 /* Multiboot1 magic（qemu -kernel 用） */
+    .long 0x00000003                 /* flags: PAGE_ALIGN | MEM_INFO */
+    .long -(0x1BADB002 + 0x00000003 + (multiboot1_header_end - multiboot1_header_start))
+multiboot1_header_end:
+
+/* PVH ELF note：qemu -kernel 直接加载 ELF 所需
+   (XEN_ELFNOTE_PHYS32_ENTRY, type 18;desc=32 位物理入口) */
+.section .note.pvh,"a",@note
+.align 4
+    .long 2f - 1f                    /* namesz */
+    .long 5f - 4f                    /* descsz */
+    .long 0x12                       /* type = XEN_ELFNOTE_PHYS32_ENTRY(18) */
+1:  .asciz "Xen"                     /* name */
+2:  .align 4
+4:  .long 0x100000                   /* 32 位物理入口 = _start */
+5:
+
 .section .multiboot
 .align 8
 multiboot_header_start:
@@ -25,16 +45,35 @@ multiboot_header_start:
     .short 0
     .long 8
 multiboot_header_end:
+.section .data
+/* 临时 GDT:与 gdt.c 的布局一致(0x08 码 / 0x10 数据),
+   供 qemu -kernel(PVH)路径使用——PVH 启动时不提供 GDT/段,
+   内核入口必须自建并加载;GRUB 路径下 lgdt 会被 gdt_init 重做 */
+.p2align 4
+pvh_gdt:
+    .long 0, 0                    /* null */
+    .long 0x0000FFFF, 0x00CF9A00  /* 0x08 code */
+    .long 0x0000FFFF, 0x00CF9200  /* 0x10 data */
+pvh_gdt_desc:
+    .word 3*8 - 1
+    .long pvh_gdt
+
 .section .text
 .global _start
 .extern kernel_main
 .extern stack_top
 _start:
     cli
-    /* 栈区由 linker.ld 在全部 .bss 之后分配（v0.6.3 修复：
-       此前 .bss.bootstack 段未实际占位，esp 向下生长踩进
-       内核数据区——B3 SYS_EXIT GPF 与 C6 ata GPF 同源） */
     mov $stack_top, %esp
+    lgdt %cs:pvh_gdt_desc
+    ljmp $0x08, $flat
+flat:
+    mov $0x10, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %fs
+    mov %ax, %gs
+    mov %ax, %ss
     /* 入口存活诊断：直接写 COM1（UART 已被 GRUB serial 初始化为 115200）。
        若串口只有 '1' 没有后续 banner，说明死在栈设置/调用之前 */
     mov $0x3F8, %dx

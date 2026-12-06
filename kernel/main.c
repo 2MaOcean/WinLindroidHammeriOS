@@ -11,7 +11,9 @@
 #include "gfx.h"
 #include "types.h"
 
-#define WLH_VERSION "v0.6.4-beta (P3 ata)"
+#define WLH_VERSION "v0.6.5-beta (P3 userland)"
+#define MB2_BOOT_MAGIC  0x36d76289u
+#define MB1_BOOT_MAGIC  0x2BADB002u  // qemu -kernel(Multiboot1)路径
 
 // POST 码：每个启动阶段写 0x80，配合 debug 卡/主板 debug LED 真机定位
 static inline void post_code(uint8_t code) {
@@ -22,7 +24,7 @@ static inline void early_putc(char c) {
     __asm__ volatile("outb %0, $0x3F8" :: "a"(c));
 }
 
-// 内核入口：GRUB 通过 Multiboot2 跳入 _start 后调用到这里
+// 内核入口：GRUB(Multiboot2) 或 qemu -kernel(Multiboot1) 跳入到这里
 void kernel_main(uint32_t magic, uint32_t mb_info) {
     early_putc('2'); // 入口诊断（_start 的 '1' 之后）：到达 C 入口
     post_code(0x01);
@@ -32,19 +34,34 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
     console_puts(WLH_VERSION);
     console_puts("\n===============================\n");
 
-    if (magic != 0x36d76289) {
-        console_puts("[WARN] Bad multiboot2 magic, boot info may be invalid.\n");
+    int have_mbi = (magic == MB2_BOOT_MAGIC);
+    if (have_mbi) {
+        gdt_init();          post_code(0x10);
+        tss_init();          post_code(0x14);
+        pmm_init(mb_info);   post_code(0x20);   // 解析 mmap，精确保留
+    } else if (magic == MB1_BOOT_MAGIC) {
+        // qemu -kernel(Multiboot1)：从 MB1 信息结构偏移 8 取 mem_upper(KB)
+        uint32_t* info = (uint32_t*)mb_info;
+        uint32_t mem_upper_kb = info[2];
+        console_puts("[BOOT] multiboot1 path, mem_upper ");
+        console_put_dec(mem_upper_kb / 1024);
+        console_puts(" MB\n");
+        gdt_init();          post_code(0x10);
+        tss_init();          post_code(0x14);
+        pmm_init_top(0x100000u + mem_upper_kb * 1024u); post_code(0x20);
+    } else {
+        console_puts("[BOOT] unknown boot protocol, fallback 64MB\n");
+        gdt_init();          post_code(0x10);
+        tss_init();          post_code(0x14);
+        pmm_init_top(0x100000u + 63u * 1024u * 1024u); post_code(0x20);
     }
 
-    gdt_init();          post_code(0x10);   // 6 项 GDT（用户段 + TSS）
-    tss_init();          post_code(0x14);   // Ring3 中断内核栈
-    pmm_init(mb_info);   post_code(0x20);   // 解析 mmap，精确保留内核/保留区
-    vmm_init();          post_code(0x30);   // 开启分页，1:1 映射低 1GB + 动态页表
+    vmm_init();          post_code(0x30);   // 分页：1:1 128MB + 动态页表到 4GB
     heap_init();         post_code(0x40);
     vfs_init();          post_code(0x50);   // RAMFS + 预置 /home/user /system /tmp
 
     post_code(0x60);
-    if (gfx_init(mb_info) == 0) {
+    if (have_mbi && gfx_init(mb_info) == 0) {
         console_puts("[GFX] Framebuffer console active on screen.\n");
         console_puts("[GFX] Serial (COM1) remains active for scripting.\n");
     }
