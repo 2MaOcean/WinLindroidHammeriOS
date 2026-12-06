@@ -241,7 +241,7 @@ void shell_run(void) {
             console_puts("  (hidden commands exist)\n");
         }
         else if (streq(cmd, "ver")) {
-            console_puts("WinLindroidHammeriOS v0.6.7-beta (P3 userland) built " __DATE__ " " __TIME__ "\n");
+            console_puts("WinLindroidHammeriOS v0.6.8-beta (P3 ata-debug) built " __DATE__ " " __TIME__ "\n");
         }
         else if (streq(cmd, "whoami")) {
             console_puts("Current level: ");
@@ -356,10 +356,8 @@ void shell_run(void) {
         else if (streq(cmd, "ps")) {
             proc_list();
         }
-        else if (streq(cmd, "ata") || streq(cmd, "ataread") || streq(cmd, "atawrite")) {
-            // v0.6.7:ATA 驱动暂停——PIA 识别路径在 I/O 位图/栈交互下
-            // 触发 GPF,修复需要专门排查(qemu -d int 已抓现场)。
-            console_puts("[ATA] driver temporarily disabled (under investigation).\n");
+        else if (streq(cmd, "ata")) {
+            ata_scan();
         }
         else if (streq(cmd, "ataread")) {
             // ataread <lba>：hexdump 一个扇区前 16 行
