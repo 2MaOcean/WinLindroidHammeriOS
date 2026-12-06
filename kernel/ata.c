@@ -16,6 +16,13 @@
 static inline void outb_p(uint16_t port, uint8_t v) { __asm__ volatile("outb %0, %1"::"a"(v),"Nd"(port)); }
 static inline uint8_t inb_p(uint16_t port) { uint8_t r; __asm__ volatile("inb %1, %0":"=a"(r):"Nd"(port)); return r; }
 static inline uint16_t inw_p(uint16_t port) { uint16_t r; __asm__ volatile("inw %1, %0":"=a"(r):"Nd"(port)); return r; }
+
+// 屏蔽从片 IRQ14/15(ATA 主/从完成中断):PIO 驱动轮询工作,
+// 不需要中断;而内核尚未注册 IDT[46]/[47]——未屏蔽时 IDE 的
+// IRQ14 会中断到空门触发 GPF(err=0x172,实测 v0.6.8)。
+static void ata_mask_irq14_15(void) {
+    outb_p(0xA1, inb_p(0xA1) | 0xC0);
+}
 static inline void outw_p(uint16_t port, uint16_t v) { __asm__ volatile("outw %0, %1"::"a"(v),"Nd"(port)); }
 
 // 400ns 等待（读状态寄存器 4 次）
@@ -81,6 +88,7 @@ static int g_disk_io = -1;
 static int g_disk_drive = 0;
 
 void ata_scan(void) {
+    ata_mask_irq14_15();
     static const char* chan_name[2] = { "primary  ", "secondary" };
     uint16_t chans[2] = { ATA_PRIMARY, ATA_SECONDARY };
     uint16_t ctrls[2] = { ATA_CTRL_PRIMARY, ATA_CTRL_SECONDARY };
