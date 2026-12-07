@@ -45,7 +45,7 @@ jobs:
           printf 'ok\r\n' > /tmp/cin; sleep 6
           printf 'ps\r\n' > /tmp/cin; sleep 6
           pkill -f qemu-system || true
-          tail -40 qemu.log
+          tail -250 qemu.log
           grep -q "Kernel init complete" qemu.log
           grep -q "Hello from Ring 3" qemu.log
           grep -q "exited with code 0" qemu.log
