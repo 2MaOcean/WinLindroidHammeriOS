@@ -31,6 +31,7 @@ jobs:
           # 分批喂命令（TCG 串口输出慢 + 16B FIFO，批量灌入会丢字节——实测）
           printf 'help\r\nver\r\n' > /tmp/cin; sleep 8
           printf 'ata\r\natawrite 1000 hello-disk\r\n' > /tmp/cin; sleep 12
+          printf 'ps\r\n' > /tmp/cin; sleep 6
           printf 'user\r\n' > /tmp/cin; sleep 10
           printf 'ps\r\n' > /tmp/cin; sleep 6
           printf 'user hello.elf\r\n' > /tmp/cin; sleep 10

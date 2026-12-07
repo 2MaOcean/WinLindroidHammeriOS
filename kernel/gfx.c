@@ -11,10 +11,14 @@
 //   2) 内核直设：Bochs/QEMU std VGA 的 DISPI 寄存器（0x1CE/0x1CF）
 //      + PCI 枚举 1234:1111 拿 BAR0——不依赖 BIOS/GRUB 能否设模式
 // framebuffer 物理地址（通常 0xFD000000）超出静态 1:1 映射，
-// 逐页映射到虚拟窗口 GFX_VFB_VIRT（动态页表）。
+// 逐页映射到虚拟窗口 GFX_VFB_VIRT（v0.6.15 起在静态 1:1 区，见上方定义处说明）。
 // 绘制全部按 tag/直设返回的实际 width/height/pitch/bpp，不假设分辨率。
 
-#define GFX_VFB_VIRT 0xE0000000u          // framebuffer 映射窗口（3GB+ 内核区；0~3GB 留给用户空间）
+// framebuffer 映射窗口：v0.6.15 从动态区(0xE0000000)移进静态 1:1 区(8MB 处)。
+// 动态页表路径存在 TLB/内存不一致的顽固问题(fb 读 #PF@0xE0010000, PTE
+// 内存完好, gdb 实锤, clobber 修复后仍偶发)——静态区走 page_tables[]
+// 直写 + invlpg, 32 张表覆盖 128MB, 8MB 处 5MB 窗口与用户 4MB 区无冲突
+#define GFX_VFB_VIRT 0x00800000u
 #define GFX_MAX_FB_BYTES (16u * 1024 * 1024) // 最多映射 16MB
 // 清屏高度裕量：GRUB 可能按 EDID 协商到比 tag height 更高的分辨率
 // （实测 1024x768 请求 → 真实 1280x800），tag 的高度没有 pitch 那样的

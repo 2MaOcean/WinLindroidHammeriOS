@@ -20,7 +20,10 @@ static void serial_init(void) {
     outb(SERIAL_PORT + 0, 0x01);
     outb(SERIAL_PORT + 1, 0x00);
     outb(SERIAL_PORT + 3, 0x03);
-    outb(SERIAL_PORT + 2, 0xC7);
+    // v0.6.15: FIFO trigger 从 14B(0xC7) 改 1B(0xC1)——QEMU 前端突发投递
+    // 在 trigger=14 下会塞满 16B FIFO, 溢出丢字节(55 条 0.02s 间隔丢一半实锤);
+    // trigger=1 每字节即中断, IRQ handler 读空 FIFO, 不满
+    outb(SERIAL_PORT + 2, 0xC1);
     outb(SERIAL_PORT + 4, 0x0B);
     // v0.6.14：开接收中断（IER bit0）——多任务后 shell 主循环不再轮询
     // 串口，突发输入（CI 批量喂命令/用户粘贴）靠 IRQ4 中断收进队列，
@@ -141,10 +144,16 @@ void console_put_dec(uint32_t v) {
 // 串口输入专门接口 (与键盘驱动解耦)
 // ==========================================
 char console_getchar(void) {
+    // v0.6.15：cli 保护读 RBR——本函数与 IRQ4 handler 并发读同一寄存器
+    // 会双读/重复（v0.6.14 实锤）。短关中断窗口（两条 inb）安全。
+    unsigned long f;
+    __asm__ volatile("pushfl; popl %0; cli" : "=r"(f));
+    char c = 0;
     if (inb(SERIAL_PORT + 5) & 1) {
-        return inb(SERIAL_PORT);
+        c = (char)inb(SERIAL_PORT);
     }
-    return 0;
+    if (f & 0x200) __asm__ volatile("sti");
+    return c;
 }
 
 // 这个函数可以由中断或主循环调用
@@ -160,7 +169,11 @@ void console_poll_input(void) {
         }
         return;
     }
-    // v0.6.14：串口字节由 IRQ4 中断统一收（本函数的串口轮询已退役——
-    // 与中断并发读同一 RBR 会产生重复/垃圾字节，命令重复执行实锤）。
-    // keyboard-only 的紧急恢复也在中断 handler 内完成。
+    // v0.6.15：恢复串口轮询(RBR 读已在 console_getchar 内 cli 保护，
+    // 与 IRQ4 无并发竞态)。轮询让 shell 空闲期 FIFO 消费更快，
+    // IRQ4 则覆盖多任务下 shell 不轮询的场景——双通道互补。
+    if (input_source_active(INPUT_SRC_SERIAL)) {
+        char c = console_getchar();
+        if (c != 0) input_push(c);
+    }
 }

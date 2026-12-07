@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.14-beta (P3 apps)"
+#define WLH_VERSION "v0.6.15-beta (P3 atafix)"
 
 #endif

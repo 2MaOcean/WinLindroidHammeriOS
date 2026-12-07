@@ -1,5 +1,6 @@
 #include "ata.h"
 #include "console.h"
+#include "vfs.h"
 #include "heap.h"
 
 // ATA/ATAPI PIO 设备识别。
@@ -31,6 +32,25 @@ static void ata_400ns(uint16_t ctrl) {
 }
 
 // 等待 BSY 清零；返回 0 成功，-1 超时，-2 ERR
+// v0.6.15：写路径失败诊断写 RAMFS（串口输出会丢字节，不可靠）
+static void ata_diag(const char* tag, int r, uint32_t st) {
+    fs_node_t* f = vfs_resolve("/tmp/ata_diag.txt");
+    if (!f) { if (vfs_create("/tmp/ata_diag.txt", 0, &f) != 0) return; }
+    char b[96]; int n = 0;
+    const char* s = tag; while (*s && n < 60) b[n++] = *s++;
+    b[n++] = ' ';
+    // 数字转十进制
+    uint32_t v = (uint32_t)r; char d[12]; int di = 0;
+    if (v == 0) d[di++] = '0';
+    while (v) { d[di++] = '0' + (v % 10); v /= 10; }
+    while (di) b[n++] = d[--di];
+    b[n++] = ' '; b[n++] = 's'; b[n++] = 't'; b[n++] = '=';
+    const char* hx = "0123456789ABCDEF";
+    for (int i = 7; i >= 0; i--) b[n++] = hx[(st >> (i * 4)) & 0xF];
+    b[n++] = '\n';
+    vfs_write(f, b, n);
+}
+
 static int ata_wait_ready(uint16_t io) {
     for (int i = 0; i < 1000000; i++) {
         uint8_t s = inb_p(io + 7);
@@ -122,7 +142,7 @@ void ata_scan(void) {
 
 // LBA28 PIO 读一个扇区（仅 ATA 盘）
 int ata_read_lba(uint32_t lba, uint16_t* buf) {
-    if (g_disk_io < 0) return -2;                       // 无可用 ATA 盘
+    if (g_disk_io < 0) { ata_diag("rd-nodisk", g_disk_io, 0); return -2; }
     if (lba >= 0x10000000u) return -1;                  // 超 28 位范围
     outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
     outb_p(g_disk_io + 2, 1);                           // 读 1 扇区
@@ -138,7 +158,7 @@ int ata_read_lba(uint32_t lba, uint16_t* buf) {
 
 // LBA28 PIO 写一个扇区（仅 ATA 盘；调用方保证 lba 合法、buf 256 字）
 int ata_write_lba(uint32_t lba, const uint16_t* buf) {
-    if (g_disk_io < 0) return -2;
+    if (g_disk_io < 0) { ata_diag("wr-nodisk", g_disk_io, 0); return -2; }
     if (lba >= 0x10000000u) return -1;
     outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
     outb_p(g_disk_io + 2, 1);
@@ -147,11 +167,16 @@ int ata_write_lba(uint32_t lba, const uint16_t* buf) {
     outb_p(g_disk_io + 5, (uint8_t)((lba >> 16) & 0xFF));
     outb_p(g_disk_io + 7, 0x30);                        // WRITE SECTORS
     int r = ata_wait_ready(g_disk_io);
-    if (r != 0) return -1;
+    if (r != 0) {
+        ata_diag("wr-ready", r, inb_p(g_disk_io + 7));
+        return -1;
+    }
     for (int i = 0; i < 256; i++) outw_p(g_disk_io, buf[i]);
     // 等待写盘完成（BSY 清零）
     for (int i = 0; i < 1000000; i++)
         if (!(inb_p(g_disk_io + 7) & 0x80)) return 0;
+    // v0.6.15 诊断：写后 BSY 等待超时
+    ata_diag("wr-bsy", -1, inb_p(g_disk_io + 7));
     return -1;
 }
 

@@ -2,7 +2,7 @@
 #include "console.h"
 #include "types.h"
 
-#define INPUT_BUF_SIZE 256
+#define INPUT_BUF_SIZE 1024
 static char buffer[INPUT_BUF_SIZE];
 static volatile int head = 0;
 static volatile int tail = 0;
@@ -30,9 +30,14 @@ void input_push(char c) {
 uint32_t input_get_drops(void) { return g_drops; }
 
 char input_getchar(void) {
-    // v0.6.14：串口字节一律由 IRQ4 中断收进队列（单消费者）。
-    // 此前的 console_getchar 拉取与中断并发读同一 RBR——poll 取走后
-    // 中断再读会重复、中断取走后 poll 重复读垃圾（命令重复执行实锤）
+    // 空闲轮询兜底(v0.6.15)：shell 空闲时本函数被高频调用，主动拉取
+    // 让 UART FIFO 尽快清空——纯 IRQ 消费延迟高，QEMU 前端 FIFO 满即丢
+    // (0.02s 间隔丢 88% 实测)。拉取路径的 RBR 并发已由 console_getchar
+    // 的 cli 保护消除(v0.6.14 的竞态根因)。
+    if (head == tail) {
+        char sc = console_getchar();
+        if (sc) input_push(sc);
+    }
     if (head == tail) return 0;
     char c = buffer[tail];
     tail = (tail + 1) % INPUT_BUF_SIZE;
