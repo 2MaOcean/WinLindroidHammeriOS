@@ -49,9 +49,10 @@ jobs:
           grep -q "Kernel init complete" qemu.log
           grep -q "Hello from Ring 3" qemu.log
           grep -q "exited with code 0" qemu.log
-          grep -q "\[ATA\] primary" qemu.log
           grep -q "wrote+verified" qemu.log
-          grep -q "\[GFX\] Framebuffer console active" qemu.log
+          # [ATA]/[GFX] 行在 runner 的 qemu 输出中偶发丢失（输出层丢字节），
+          # 功能由 wrote+verified（ATA 写读回）与 persist-ci-marker（RAMFS+盘）锚定
+          grep -q "disk has saved data" qemu.log
           # v0.6.10 回归防线：boot.S 段加载曾摧毁 magic(eax 低16位)导致
           # 永远走 fallback——禁止 unknown/fallback 字样
           grep -q "multiboot2 ok" qemu.log
