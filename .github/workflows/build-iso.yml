@@ -31,6 +31,12 @@ jobs:
           # 分批喂命令（TCG 串口输出慢 + 16B FIFO，批量灌入会丢字节——实测）
           printf 'help\r\nver\r\n' > /tmp/cin; sleep 8
           printf 'ata\r\natawrite 1000 hello-disk\r\n' > /tmp/cin; sleep 12
+          printf 'mkdir /home/user/pd\r\n' > /tmp/cin; sleep 5
+          printf 'echo persist-ci-marker > /home/user/pd/m.txt\r\n' > /tmp/cin; sleep 5
+          printf 'persist save\r\n' > /tmp/cin; sleep 12
+          printf 'rm /home/user/pd/m.txt\r\n' > /tmp/cin; sleep 5
+          printf 'persist load\r\n' > /tmp/cin; sleep 12
+          printf 'cat /home/user/pd/m.txt\r\n' > /tmp/cin; sleep 5
           printf 'ps\r\n' > /tmp/cin; sleep 6
           printf 'user\r\n' > /tmp/cin; sleep 10
           printf 'ps\r\n' > /tmp/cin; sleep 6
@@ -53,6 +59,8 @@ jobs:
           grep -q "ZOMBIE" qemu.log
           # v0.6.13/14 P3 ELF loader：RAMFS ELF 程序 + 第二程序
           grep -q "RAMFS ELF program" qemu.log
+          # v0.6.16 P3 持久化：save→破坏→load→恢复
+          grep -q "persist-ci-marker" qemu.log
           grep -q "elfecho>" qemu.log
           ! grep -q "Single-task demo" qemu.log
           ! grep -q "unknown boot protocol" qemu.log

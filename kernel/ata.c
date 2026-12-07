@@ -141,8 +141,20 @@ void ata_scan(void) {
 }
 
 // LBA28 PIO 读一个扇区（仅 ATA 盘）
+static int ata_read_lba_once(uint32_t lba, uint16_t* buf);
+
 int ata_read_lba(uint32_t lba, uint16_t* buf) {
     if (g_disk_io < 0) { ata_diag("rd-nodisk", g_disk_io, 0); return -2; }
+    // v0.6.16：设备偶发 busy（QEMU 时序），经典驱动应重试整条命令
+    for (int retry = 0; retry < 3; retry++) {
+        int r = ata_read_lba_once(lba, buf);
+        if (r == 0) return 0;
+        if (retry < 2) ata_diag("rd-retry", r, inb_p(g_disk_io + 7));
+    }
+    return -1;
+}
+
+static int ata_read_lba_once(uint32_t lba, uint16_t* buf) {
     if (lba >= 0x10000000u) return -1;                  // 超 28 位范围
     outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
     outb_p(g_disk_io + 2, 1);                           // 读 1 扇区
@@ -152,13 +164,31 @@ int ata_read_lba(uint32_t lba, uint16_t* buf) {
     outb_p(g_disk_io + 7, 0x20);                        // READ SECTORS
     int r = ata_wait_ready(g_disk_io);
     if (r != 0) return -1;
+    // v0.6.16：等 DRQ（数据就绪）——缺此等待时偶发读到空 FIFO（rd-retry 实锤）
+    for (int i = 0; i < 1000000; i++) {
+        uint8_t s = inb_p(g_disk_io + 7);
+        if (s & 0x01) return -2;
+        if (s & 0x08) { r = 0; break; }
+        if (!(s & 0x80) && i > 500000) return -1;
+    }
     ata_read_words(g_disk_io, buf);
     return 0;
 }
 
 // LBA28 PIO 写一个扇区（仅 ATA 盘；调用方保证 lba 合法、buf 256 字）
+static int ata_write_lba_once(uint32_t lba, const uint16_t* buf);
+
 int ata_write_lba(uint32_t lba, const uint16_t* buf) {
     if (g_disk_io < 0) { ata_diag("wr-nodisk", g_disk_io, 0); return -2; }
+    for (int retry = 0; retry < 3; retry++) {
+        int r = ata_write_lba_once(lba, buf);
+        if (r == 0) return 0;
+        if (retry < 2) ata_diag("wr-retry", r, inb_p(g_disk_io + 7));
+    }
+    return -1;
+}
+
+static int ata_write_lba_once(uint32_t lba, const uint16_t* buf) {
     if (lba >= 0x10000000u) return -1;
     outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
     outb_p(g_disk_io + 2, 1);
@@ -170,6 +200,13 @@ int ata_write_lba(uint32_t lba, const uint16_t* buf) {
     if (r != 0) {
         ata_diag("wr-ready", r, inb_p(g_disk_io + 7));
         return -1;
+    }
+    // v0.6.16：等 DRQ（设备要求数据）
+    for (int i = 0; i < 1000000; i++) {
+        uint8_t s = inb_p(g_disk_io + 7);
+        if (s & 0x01) return -2;
+        if (s & 0x08) break;
+        if (!(s & 0x80) && i > 500000) return -1;
     }
     for (int i = 0; i < 256; i++) outw_p(g_disk_io, buf[i]);
     // 等待写盘完成（BSY 清零）

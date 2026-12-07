@@ -8,6 +8,7 @@
 #include "vmm.h"
 #include "heap.h"
 #include "vfs.h"
+#include "persist.h"
 #include "gfx.h"
 #include "types.h"
 
@@ -80,6 +81,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
 
     pic_init();
     idt_init();          // 异常 + PIT/键盘中断 + int 0x80 系统调用门
+    persist_init();      // P3：ATA 扫描 + 磁盘有签名则自动恢复 RAMFS（须在 IDT/PIC 之后，IRQ14）
     pit_init();          // 100Hz 时钟
     post_code(0x80);
 

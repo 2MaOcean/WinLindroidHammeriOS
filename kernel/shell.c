@@ -10,6 +10,7 @@
 #include "syscall.h"
 #include "user.h"
 #include "proc.h"
+#include "persist.h"
 #include "ata.h"
 #include "types.h"
 
@@ -357,6 +358,15 @@ void shell_run(void) {
         else if (streq(cmd, "user")) {
             // user [hello|echo]：登记进程并进入 Ring3（跑完回 shell）
             proc_spawn_user(args);
+        }
+        else if (streq(cmd, "persist")) {
+            // persist save|load|status|wipe：RAMFS 持久化到 ATA 磁盘(P3)
+            if (!*args) console_puts("usage: persist save|load|status|wipe\n");
+            else if (streq(args, "save")) { int r = persist_save(); if (r >= 0) { /* saved */ } }
+            else if (streq(args, "load")) { int r = persist_load(); if (r == -2) console_puts("[PERSIST] no signature on disk\n"); }
+            else if (streq(args, "status")) persist_status();
+            else if (streq(args, "wipe")) persist_wipe();
+            else console_puts("persist: unknown subcommand\n");
         }
         else if (streq(cmd, "ps")) {
             proc_list();
