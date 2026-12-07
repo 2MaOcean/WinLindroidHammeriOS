@@ -58,7 +58,8 @@ jobs:
           check "ZOMBIE"
           check "RAMFS ELF program"
           check "persist-ci-marker"
-          check "disk has saved data"
+          # 注：boot 提示"disk has saved data"仅在盘上有签名时出现——
+          # CI 盘是全新 truncate 的（无签名），不应断言此行
           check "shell ready"
           ncheck "Single-task demo"
           ncheck "unknown boot protocol"
