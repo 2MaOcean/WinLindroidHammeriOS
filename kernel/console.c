@@ -78,9 +78,14 @@ static void uart_wait(uint8_t mask) {
     if ((inb(SERIAL_PORT + 5) & mask) == 0) g_wait_events++;
     while ((inb(SERIAL_PORT + 5) & mask) == 0) {
         if (!interrupts_enabled()) continue;  // 异常上下文：纯忙等
-        if (++spin < 200000u) continue;       // 自旋段：高频 inb 踢前端
+        // v0.6.15：自旋窗口 200000→1000、hlt 上限 8→60。
+        // 长自旋让 QEMU 主循环饿死：前端无法向 UART FIFO 投递输入
+        // （help 输出期间输入丢字节、"hata" 拼接实锤），也无法及时
+        // 消费 THR。早进 hlt 让 QEMU 主循环呼吸（双向前提），PIT 100Hz
+        // 保证唤醒不死锁；60 次 hlt ≈ 600ms 仍超限则回自旋兜底。
+        if (++spin < 1000u) continue;
         spin = 0;
-        if (++sleeps > 8) continue;           // hlt 至多 8 次，防 PIT 不投递睡死
+        if (++sleeps > 60) continue;
         g_hlt_count++;
         __asm__ volatile("hlt");
     }
