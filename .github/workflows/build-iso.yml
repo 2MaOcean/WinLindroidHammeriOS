@@ -37,6 +37,14 @@ jobs:
           printf 'rm /home/user/pd/m.txt\r\n' > /tmp/cin; sleep 5
           printf 'persist load\r\n' > /tmp/cin; sleep 12
           printf 'cat /home/user/pd/m.txt\r\n' > /tmp/cin; sleep 5
+          # v0.6.17 srn 导航目录 + /dev 设备节点
+          printf 'ls /dev\r\n' > /tmp/cin; sleep 6
+          printf 'ls /home/user/srn\r\n' > /tmp/cin; sleep 6
+          printf 'echo nav-note > /home/user/srn/note.txt\r\n' > /tmp/cin; sleep 6
+          printf 'cat /home/user/srn/note.txt\r\n' > /tmp/cin; sleep 5
+          printf 'echo print-me > /dev/lp0\r\n' > /tmp/cin; sleep 6
+          printf 'ln /home/user/pd/m.txt /home/user/srn/m.txt.lnk\r\n' > /tmp/cin; sleep 6
+          printf 'cat /home/user/srn/m.txt.lnk\r\n' > /tmp/cin; sleep 5
           printf 'ps\r\n' > /tmp/cin; sleep 6
           printf 'user\r\n' > /tmp/cin; sleep 10
           printf 'ps\r\n' > /tmp/cin; sleep 6
@@ -58,6 +66,13 @@ jobs:
           check "ZOMBIE"
           check "RAMFS ELF program"
           check "persist-ci-marker"
+          # v0.6.17 srn 导航目录：设备节点 + 链接 + 打印机 + 用户文件
+          check "[DEV]  sda"
+          check "[LINK] sda -> /dev/sda"
+          check "[LINK] lp0 -> /dev/lp0"
+          check "nav-note"
+          check "[lp0] PRINT: print-me"
+          check "Created link /home/user/srn/m.txt.lnk"
           # 注：boot 提示"disk has saved data"仅在盘上有签名时出现——
           # CI 盘是全新 truncate 的（无签名），不应断言此行
           check "shell ready"

@@ -103,9 +103,21 @@ static int ata_identify(uint16_t io, uint16_t ctrl, int drive, uint16_t* id) {
     return 0;
 }
 
-// 全局记住扫描到的第一块 ATA 盘位置（读命令用）；-1 = 无盘
+// v0.6.17：多盘登记表——扫描到的 ATA 盘按序记录（sda=0, sdb=1, ...）。
+// io<0 表示该槽位无盘。
+typedef struct { int io; int drive; uint32_t sectors; } ata_disk_t;
+static ata_disk_t g_disks[ATA_MAX_DISKS];
+static int g_ndisks = 0;
+
+// 兼容旧接口：persist 等使用第 0 块盘
 static int g_disk_io = -1;
 static int g_disk_drive = 0;
+
+int ata_disk_count(void) { return g_ndisks; }
+uint32_t ata_disk_sectors(int d) {
+    if (d < 0 || d >= ATA_MAX_DISKS || g_disks[d].io < 0) return 0;
+    return g_disks[d].sectors;
+}
 
 void ata_scan(void) {
     ata_mask_irq14_15();
@@ -135,85 +147,104 @@ void ata_scan(void) {
             console_puts("\" ");
             console_put_dec(sectors / 2048);
             console_puts(" MB\n");
-            if (g_disk_io < 0) { g_disk_io = chans[c]; g_disk_drive = d; }
+            if (g_ndisks < ATA_MAX_DISKS) {
+                g_disks[g_ndisks].io = chans[c];
+                g_disks[g_ndisks].drive = d;
+                g_disks[g_ndisks].sectors = sectors;
+                g_ndisks++;
+            }
         }
     }
+    // 第 0 块盘（sda）供旧接口使用
+    if (g_ndisks > 0) { g_disk_io = g_disks[0].io; g_disk_drive = g_disks[0].drive; }
 }
 
-// LBA28 PIO 读一个扇区（仅 ATA 盘）
-static int ata_read_lba_once(uint32_t lba, uint16_t* buf);
+// LBA28 PIO 读一个扇区（指定盘；仅 ATA 盘）
+static int ata_read_lba_once(int io, int drive, uint32_t lba, uint16_t* buf);
 
 int ata_read_lba(uint32_t lba, uint16_t* buf) {
-    if (g_disk_io < 0) { ata_diag("rd-nodisk", g_disk_io, 0); return -2; }
+    return ata_read_lba_d(0, lba, buf);
+}
+
+int ata_read_lba_d(int d, uint32_t lba, uint16_t* buf) {
+    if (d < 0 || d >= ATA_MAX_DISKS || g_disks[d].io < 0)
+        { ata_diag("rd-nodisk", d, 0); return -2; }
+    int io = g_disks[d].io, drive = g_disks[d].drive;
     // v0.6.16：设备偶发 busy（QEMU 时序），经典驱动应重试整条命令
     for (int retry = 0; retry < 3; retry++) {
-        int r = ata_read_lba_once(lba, buf);
+        int r = ata_read_lba_once(io, drive, lba, buf);
         if (r == 0) return 0;
-        if (retry < 2) ata_diag("rd-retry", r, inb_p(g_disk_io + 7));
+        if (retry < 2) ata_diag("rd-retry", r, inb_p(io + 7));
     }
     return -1;
 }
 
-static int ata_read_lba_once(uint32_t lba, uint16_t* buf) {
+static int ata_read_lba_once(int io, int drive, uint32_t lba, uint16_t* buf) {
     if (lba >= 0x10000000u) return -1;                  // 超 28 位范围
-    outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
-    outb_p(g_disk_io + 2, 1);                           // 读 1 扇区
-    outb_p(g_disk_io + 3, (uint8_t)(lba & 0xFF));
-    outb_p(g_disk_io + 4, (uint8_t)((lba >> 8) & 0xFF));
-    outb_p(g_disk_io + 5, (uint8_t)((lba >> 16) & 0xFF));
-    outb_p(g_disk_io + 7, 0x20);                        // READ SECTORS
-    int r = ata_wait_ready(g_disk_io);
+    outb_p(io + 6, (uint8_t)(0xE0 | (drive << 4) | ((lba >> 24) & 0x0F)));
+    outb_p(io + 2, 1);                                  // 读 1 扇区
+    outb_p(io + 3, (uint8_t)(lba & 0xFF));
+    outb_p(io + 4, (uint8_t)((lba >> 8) & 0xFF));
+    outb_p(io + 5, (uint8_t)((lba >> 16) & 0xFF));
+    outb_p(io + 7, 0x20);                               // READ SECTORS
+    int r = ata_wait_ready(io);
     if (r != 0) return -1;
     // v0.6.16：等 DRQ（数据就绪）——缺此等待时偶发读到空 FIFO（rd-retry 实锤）
     for (int i = 0; i < 1000000; i++) {
-        uint8_t s = inb_p(g_disk_io + 7);
+        uint8_t s = inb_p(io + 7);
         if (s & 0x01) return -2;
         if (s & 0x08) { r = 0; break; }
         if (!(s & 0x80) && i > 500000) return -1;
     }
-    ata_read_words(g_disk_io, buf);
+    ata_read_words(io, buf);
     return 0;
 }
 
 // LBA28 PIO 写一个扇区（仅 ATA 盘；调用方保证 lba 合法、buf 256 字）
-static int ata_write_lba_once(uint32_t lba, const uint16_t* buf);
+static int ata_write_lba_once(int io, int drive, uint32_t lba, const uint16_t* buf);
 
 int ata_write_lba(uint32_t lba, const uint16_t* buf) {
-    if (g_disk_io < 0) { ata_diag("wr-nodisk", g_disk_io, 0); return -2; }
+    return ata_write_lba_d(0, lba, buf);
+}
+
+int ata_write_lba_d(int d, uint32_t lba, const uint16_t* buf) {
+    if (d < 0 || d >= ATA_MAX_DISKS || g_disks[d].io < 0)
+        { ata_diag("wr-nodisk", d, 0); return -2; }
+    int io = g_disks[d].io, drive = g_disks[d].drive;
     for (int retry = 0; retry < 3; retry++) {
-        int r = ata_write_lba_once(lba, buf);
+        int r = ata_write_lba_once(io, drive, lba, buf);
         if (r == 0) return 0;
-        if (retry < 2) ata_diag("wr-retry", r, inb_p(g_disk_io + 7));
+        if (retry < 2) ata_diag("wr-retry", r, inb_p(io + 7));
     }
     return -1;
 }
 
-static int ata_write_lba_once(uint32_t lba, const uint16_t* buf) {
+static int ata_write_lba_once(int io, int drive, uint32_t lba, const uint16_t* buf) {
     if (lba >= 0x10000000u) return -1;
-    outb_p(g_disk_io + 6, (uint8_t)(0xE0 | (g_disk_drive << 4) | ((lba >> 24) & 0x0F)));
-    outb_p(g_disk_io + 2, 1);
-    outb_p(g_disk_io + 3, (uint8_t)(lba & 0xFF));
-    outb_p(g_disk_io + 4, (uint8_t)((lba >> 8) & 0xFF));
-    outb_p(g_disk_io + 5, (uint8_t)((lba >> 16) & 0xFF));
-    outb_p(g_disk_io + 7, 0x30);                        // WRITE SECTORS
-    int r = ata_wait_ready(g_disk_io);
+    outb_p(io + 6, (uint8_t)(0xE0 | (drive << 4) | ((lba >> 24) & 0x0F)));
+    outb_p(io + 2, 1);
+    outb_p(io + 3, (uint8_t)(lba & 0xFF));
+    outb_p(io + 4, (uint8_t)((lba >> 8) & 0xFF));
+    outb_p(io + 5, (uint8_t)((lba >> 16) & 0xFF));
+    outb_p(io + 7, 0x30);                               // WRITE SECTORS
+    int r = ata_wait_ready(io);
     if (r != 0) {
-        ata_diag("wr-ready", r, inb_p(g_disk_io + 7));
+        ata_diag("wr-ready", r, inb_p(io + 7));
         return -1;
     }
     // v0.6.16：等 DRQ（设备要求数据）
     for (int i = 0; i < 1000000; i++) {
-        uint8_t s = inb_p(g_disk_io + 7);
+        uint8_t s = inb_p(io + 7);
         if (s & 0x01) return -2;
         if (s & 0x08) break;
         if (!(s & 0x80) && i > 500000) return -1;
     }
-    for (int i = 0; i < 256; i++) outw_p(g_disk_io, buf[i]);
+    for (int i = 0; i < 256; i++) outw_p(io, buf[i]);
     // 等待写盘完成（BSY 清零）
     for (int i = 0; i < 1000000; i++)
-        if (!(inb_p(g_disk_io + 7) & 0x80)) return 0;
+        if (!(inb_p(io + 7) & 0x80)) return 0;
     // v0.6.15 诊断：写后 BSY 等待超时
-    ata_diag("wr-bsy", -1, inb_p(g_disk_io + 7));
+    ata_diag("wr-bsy", -1, inb_p(io + 7));
     return -1;
 }
 

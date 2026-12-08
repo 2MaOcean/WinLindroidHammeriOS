@@ -12,6 +12,7 @@
 #include "proc.h"
 #include "persist.h"
 #include "ata.h"
+#include "devfs.h"   // v0.6.17：srn 导航目录命令
 #include "types.h"
 
 // 交互式 Shell（串口）。所有权限判断走内核全局权限状态与 VFS 属主模型。
@@ -233,6 +234,8 @@ void shell_run(void) {
             console_puts("  serialstat                          # UART output stats\n");
             console_puts("  ls [path] | cd <path> | pwd | mkdir <path> | touch <path>\n");
             console_puts("  echo <text> [> file | >> file] | cat <file> | rm <path>\n");
+            console_puts("  ln <target> <linkname>              # create symlink (v0.6.17)\n");
+            console_puts("  srn                                 # refresh navigator dirs\n");
             console_puts("  perm <restricted|user|admin|root>   # demo level switch\n");
             console_puts("  input <serial|keyboard|both>        # input source\n");
             console_puts("  user [hello|echo]                   # run Ring3 program (halts on exit)\n");
@@ -326,7 +329,10 @@ void shell_run(void) {
         else if (streq(cmd, "cat")) {
             if (!*args) { console_puts("usage: cat <file>\n"); continue; }
             fs_node_t* f = vfs_resolve(args);
-            if (!f || f->flags != VFS_FILE) { console_puts("cat: file not found\n"); continue; }
+            // v0.6.17：设备节点（/dev/sdX）也可读——路径中的符号链接
+            // 已由 vfs_resolve 自动展开（cat srn/sda = cat /dev/sda）
+            if (!f || (f->flags != VFS_FILE && f->flags != VFS_DEV))
+                { console_puts("cat: file not found\n"); continue; }
             if (f->size == 0) { console_puts("(empty file)\n"); continue; }
             // 分块循环读取，支持大文件与二进制内容（不受 '\0' 截断）。
             // 每块输出后强制排空 UART：内容立即离开内核，
@@ -363,10 +369,42 @@ void shell_run(void) {
             // persist save|load|status|wipe：RAMFS 持久化到 ATA 磁盘(P3)
             if (!*args) console_puts("usage: persist save|load|status|wipe\n");
             else if (streq(args, "save")) { int r = persist_save(); if (r >= 0) { /* saved */ } }
-            else if (streq(args, "load")) { int r = persist_load(); if (r == -2) console_puts("[PERSIST] no signature on disk\n"); }
+            else if (streq(args, "load")) {
+                int r = persist_load();
+                if (r == -2) console_puts("[PERSIST] no signature on disk\n");
+                else if (r < 0) { console_puts("[PERSIST] load failed code="); console_put_dec((uint32_t)(-r)); console_puts("\n"); }
+            }
             else if (streq(args, "status")) persist_status();
             else if (streq(args, "wipe")) persist_wipe();
             else console_puts("persist: unknown subcommand\n");
+        }
+        else if (streq(cmd, "srn")) {
+            // v0.6.17：刷新 srn 导航目录（重建设备链接）并列出内容
+            devfs_srn_cmd();
+        }
+        else if (streq(cmd, "ln")) {
+            // v0.6.17：ln <target> <linkname>——创建符号链接
+            //（User+；目标经链接访问时由 VFS 自动展开）
+            if (!*args) { console_puts("usage: ln <target> <linkname>\n"); continue; }
+            char* sp = args;
+            while (*sp && *sp != ' ') sp++;
+            if (!*sp) { console_puts("usage: ln <target> <linkname>\n"); continue; }
+            *sp = '\0'; sp++;
+            while (*sp == ' ') sp++;
+            if (!*sp) { console_puts("usage: ln <target> <linkname>\n"); continue; }
+            if (perm_get_level() < PERM_USER) {
+                console_puts("ln: permission denied (Restricted has no fs capability)\n");
+                audit_denied("ln", sp);
+                continue;
+            }
+            if (klen(sp) >= VFS_MAX_NAME) { console_puts("ln: link name too long (max 31)\n"); continue; }
+            int rc = vfs_symlink(args, sp);
+            if (rc != VFS_OK) { fs_error("ln", rc, sp); continue; }
+            console_puts("Created link ");
+            console_puts(sp);
+            console_puts(" -> ");
+            console_puts(args);
+            console_puts("\n");
         }
         else if (streq(cmd, "ps")) {
             proc_list();

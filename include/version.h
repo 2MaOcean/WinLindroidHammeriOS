@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.16-beta (P3 persist)"
+#define WLH_VERSION "v0.6.17-beta (srn navigator)"
 
 #endif

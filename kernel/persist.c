@@ -6,6 +6,7 @@
 #include "pmm.h"
 #include "heap.h"
 #include "types.h"
+#include "devfs.h"   // v0.6.17：load 后刷新 srn 导航目录的设备链接
 
 // RAMFS 持久化（P3）：树序列化到 ATA 磁盘 LBA 2000 起的固定区。
 // 布局：
@@ -75,6 +76,11 @@ static void save_walk(fs_node_t* dir, const char* prefix, save_ctx_t* cx) {
             while (*pp && si < 78) sub[si++] = *pp++;
             sub[si++] = '/'; sub[si] = '\0';
             save_walk(ch, sub, cx);
+        } else if (ch->flags == VFS_SYMLINK || ch->flags == VFS_DEV) {
+            // v0.6.17：符号链接与设备节点不持久化——
+            // 两者都是运行时由 devfs（devfs_populate/devfs_refresh_srn）
+            // 按真实硬件枚举重建的；用户放进 srn 的普通文件照常保存。
+            continue;
         } else {
             if (ch->size == 0) continue; // 空文件跳过（load 时 touch 不了也无害）
             if (cx->lba >= PERSIST_BASE_LBA + PERSIST_MAX_SECTORS) { cx->err = 3; return; }
@@ -118,19 +124,30 @@ static int persist_save_inner(void) {
 }
 
 // ---------- 恢复 ----------
+// v0.6.17 重写（修 v0.6.16 P1 遗留）：逐级建目录必须用**完整绝对前缀**。
+// 旧实现只有第一段带前导斜杠，后续段 cur="user"/"srn" 是相对路径——
+// cwd 非 / 时（如 /home/user/srn）目录被错位建到 cwd 下（实测复现：
+// /home/user/srn 下长出 user/、srn/ 目录）。
 static int load_mkdirs(const char* path) {
-    // 逐级 create 目录（已存在忽略）；最后一段前的所有段
-    char cur[80]; uint32_t ci = 0;
+    char cur[80];
+    uint32_t ci = 0;
     const char* p = path;
-    if (*p == '/') cur[ci++] = *p++;   // 保留前导斜杠（绝对路径语义）
-    while (1) {
-        while (*p && *p != '/') cur[ci++] = *p++;
-        cur[ci] = '\0';
+    while (*p) {
+        while (*p == '/') p++;              // 跳过斜杠
         if (!*p) break;
-        // cur 是一级目录（不含尾斜杠）
-        fs_node_t* ex = vfs_resolve(cur);
+        char seg[VFS_MAX_NAME];
+        uint32_t si = 0;
+        while (*p && *p != '/' && si < VFS_MAX_NAME - 1) seg[si++] = *p++;
+        seg[si] = '\0';
+        if (!seg[0]) continue;
+        // cur 累积完整绝对前缀：始终以 '/' 开头
+        if (ci == 0) cur[ci++] = '/';
+        else cur[ci++] = '/';
+        for (uint32_t i = 0; seg[i] && ci < sizeof(cur) - 1; i++) cur[ci++] = seg[i];
+        cur[ci] = '\0';
+        if (!*p) break;                     // 最后一段是文件名本身，不建目录
+        fs_node_t* ex = vfs_resolve_link(cur);
         if (!ex) { fs_node_t* nf = 0; if (vfs_create(cur, 1, &nf) != 0) return -1; }
-        ci = 0; p++; // 跳过 '/'
     }
     return 0;
 }
@@ -147,7 +164,7 @@ int persist_load(void) {
 
 static int persist_load_inner(void) {
     uint8_t hdr[512];
-    if (ata_read_lba(PERSIST_BASE_LBA, (uint16_t*)hdr) != 0) return -1;
+    if (ata_read_lba(PERSIST_BASE_LBA, (uint16_t*)hdr) != 0) return -11; // 头扇区读失败
     uint32_t magic = hdr[0] | (hdr[1] << 8) | (hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
     if (magic != PERSIST_MAGIC) return -2; // 无签名
     uint32_t nfiles = hdr[8] | (hdr[9] << 8);
@@ -155,31 +172,36 @@ static int persist_load_inner(void) {
     uint32_t ok = 0;
     for (uint32_t i = 0; i < nfiles && i < 256; i++) {
         uint8_t hdrf[512];
-        if (ata_read_lba(lba, (uint16_t*)hdrf) != 0) return -1;
+        if (ata_read_lba(lba, (uint16_t*)hdrf) != 0) return -12; // 文件头读失败
         lba++;
         char path[80]; uint32_t pi = 0;
         for (; pi < PNAME_MAX - 1 && hdrf[pi]; pi++) path[pi] = hdrf[pi];
         path[pi] = '\0';
         uint32_t size = hdrf[32] | (hdrf[33] << 8) | (hdrf[34] << 16) | ((uint32_t)hdrf[35] << 24);
         if (!path[0] || !size) continue;
-        load_mkdirs(path);
+        if (load_mkdirs(path) != 0) return -13;   // 建目录失败
         fs_node_t* f = 0;
         if (vfs_resolve(path)) {
             // 已存在：先删再建（恢复为盘上内容）——root 以下权限由内核级执行
             vfs_delete(path);
         }
-        if (vfs_create(path, 0, &f) != 0 || !f) return -1;
+        if (vfs_create(path, 0, &f) != 0 || !f) return -14; // 建文件失败
         uint8_t blk[512];
         for (uint32_t done = 0; done < size; done += 512) {
             uint32_t can = size - done; if (can > 512) can = 512;
-            if (ata_read_lba(lba, (uint16_t*)blk) != 0) return -1;
+            if (ata_read_lba(lba, (uint16_t*)blk) != 0) return -15; // 数据读失败
             lba++;
-            if (vfs_append(f, (const char*)blk, can) != (int)can) return -1;
+            // v0.6.17 修 P0：vfs_append 成功返回 VFS_OK(0) 而非字节数——
+            // v0.6.16 误与 can 比较，load 恒在第一块就 abort（CI 假阳性：
+            // 文件仍在内存，cat 照样出内容掩盖了失败）
+            if (vfs_append(f, (const char*)blk, can) != VFS_OK) return -16; // 写入失败
         }
         ok++;
     }
     g_nfiles = ok; g_last_op = -1;
     console_puts("[PERSIST] restored "); console_put_dec(ok); console_puts(" files\n");
+    // v0.6.17：链接与设备节点不在盘上——恢复后重建 srn 导航目录的设备链接
+    devfs_refresh_srn();
     return (int)ok;
 }
 
