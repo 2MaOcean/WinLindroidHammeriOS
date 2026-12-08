@@ -1,0 +1,133 @@
+WinLindroidHammeriOS v0.6.14-beta 测试结果
+==========================================
+测试环境: QEMU i386 (TCG) + bochs-display, 串口 TCP 等效 -serial stdio
+ISO: test/wlhios-v0.6.14.iso (已按流程移入 test/, 测后删除)
+参考: 指南 v0.6.14 + kernel.syms/asm
+日期: 2026-12-07
+
+总判定: 42P / 2F / 2部分
+★ 三轮累积修复(N1'/多任务/ELF 加载器)全部验证通过:
+  图形上屏恢复、停机语义终结、ELF 程序从 RAMFS 加载运行。
+★ 但发现两个新回归(均指向 v0.6.12/v0.6.14 的串口中断驱动/
+  多任务改动): N1'' ATA 读写失效/不稳定、N2'' 快速输入丢字。
+
+【T1-T4 启动与控制台】
+T1 P ★图形上屏恢复(v0.6.11 header 修复生效): fb tag =
+      0xFD000000 1024x768x32 pitch=5120 → 宽容解析 → mapped
+      0xC0000000 → 深蓝底(16,16,24)浅灰字(200,200,200)控制台。
+T2 P ★[BOOT] multiboot2 ok, mbi=0x0015BCE0 出现(成功路径打点 ✓);
+      无 fallback/unknown 字样; [VFS] /bin/hello.elf preset
+      (P3 ELF loader) + /bin/echo.elf 预置可见。
+T3 P banner/ver 双一致: v0.6.14-beta (P3 apps) built
+      Dec 6 2026 17:39:55。
+T4 P fb 与串口输出结构一致。
+
+【T5-T9 内存与系统信息】
+T5 P PMM total 128 MB(mmap 真值 clamp ✓, clamp 行在启动日志)
+      / free 126 MB / used pages 357(<460 ✓, ELF 预置后基线
+      略升符合说明) / Heap pages 5(多任务栈)。
+T6 P 堆统计: 5 blocks, largest 360, allocated 18160。
+T7 P uptime 35 秒采样 delta ≈ 100Hz(±5%)。
+T8 P serialstat 新增字段: tx=1574 serial_irq=6 rx=46
+      input_drops=0。
+T9 (并入 T46 分段观察)。
+
+【T10-T17 RAMFS 文件操作】
+T10-T17 全 P(mkdir/touch/写/追加/紧贴 a>b/位置无关/151 bytes
+      长文本/rm) —— 与 v0.6.9/0610 一致无回归。
+
+【T18-T22 路径与目录】T18-T22 全 P(同上)。
+
+【T23-T28 权限系统】T23-T28 全 P(User+fs,net → restricted 无
+      fs 被拒 → SuperRoot 7 项 → enter-restricted 清空)。
+
+【T29-T33 Ring3 用户程序】(★多任务, 停机语义终结)
+T29 P user → 两行 Hello + exited with code 0 + **提示符自动
+      恢复**(shell_back ✓, 无 halted 文案, 无 FATAL) ——
+      switch_to 切回 shell 成功, 停机语义终结 ✓。
+T30 P ps → "1  ZOMBIE    hello  exit=0"; 连跑后 ps 累计:
+      hello×3 + echo×1 各一行 ZOMBIE exit=0 ✓。
+T31 P user 连跑三次全部正常(shell 每次恢复, 重复加载无副作用)。
+T32 P user echo → "echo>" 提示 + 键盘 h/i 实时回显 + 回车退出
+      exited code 0 + shell 恢复 ✓。
+T33 P 双输出: 停机后屏幕深蓝控制台内容带(bg 16,16,24,
+      y=3~301)与串口文本对应。
+
+【T34-T38 ATA 磁盘】
+T34 P ata(无盘) → 四通道枚举完整, 无 GPF ✓。
+T35 P ata(挂盘) → ATA "QEMU HARDDISK" 8 MB + ATAPI
+      "QEMU DVD-ROM"(型号+容量 ✓)。
+T36 P ★ataread 0 → 32 行整齐 hexdump(每行独立换行 ✓,
+      N2' 修复确认, hexlines=32)。
+T37 F atawrite 1000 → "atawrite: write error"(无 verified);
+      ataread 1000 → 有时 "no ATA disk"、有时直接死亡
+      (串口断连 BrokenPipe)。★与 v0.6.9/0610(wrote+verified
+      稳定通过)相比为回归。证据细节:
+      - 同一实例内枚举正常(型号/容量都对)但第一次读写命令
+        即失败, 自相矛盾 → 驱动运行态坏而非探测错;
+      - 另一实例 ataread 1000 后串口直接断(内核死亡),
+        不稳定复现;
+      - 隔离实例(启动后不经任何操作直接 atawrite)仍 write
+        error → 非输入速率问题, 是 ATA 写路径本身回归。
+      嫌疑方向: v0.6.12 多任务 switch_to 激活后, ATA PIO 的
+      等待/轮询被时钟中断+任务切换打断(全局 g_disk_drive
+      状态跨任务失效); 或 LBA 写命令的等待循环在新中断
+      环境下超时。建议在 atawrite 内部加每步状态打点定位。
+T38 部分 lba0/lba<1000 保护提示逻辑在 v0.6.9/0610 已验证;
+      本轮因 T37 ATA 读写挂无法复测, 驱动修复后回补。
+
+【T39-T42 输入与交互】
+T39 P 键盘经 T32 GETCHAR 交互验证可用(单连接注入)。
+T40 部分 input keyboard 的响应文案被启动日志时序淹没
+      (个别实例启动偏慢, 命令与启动尾段重叠); 但恢复链
+      功能正常: 回车后 ver 正常响应 ✓。下轮单独实例复测
+      文案。
+T41 P input serial → serial only + 串口 ver 正常; input both →
+      "Input source: serial + keyboard." + ver 正常。
+T42 P Tab: echo a<TAB>b → Wrote 4 bytes("a\tb\n"), cat 含 \t。
+
+【T43-T46 稳定性】
+T43 P ★clear 后背景 (16,16,24) 深蓝与启动一致 —— 像素级
+      取证收尾, N1 正式关闭(作者结论正确)。
+T44 F 快速输入丢字: 55 条 echo(0.02s 间隔)连发后 cat 只出
+      29 行, 且出现粘行("line-51 line-53" 同行) —— 串口
+      输入在高速率下丢字符/破坏行缓冲。0.12s 间隔慢速
+      重测 55/55 完整 ✓ —— 确认是速率相关。
+      ★v0.6.9/0610 同测试(0.02s 间隔)55/55 稳定通过,
+      v0.6.12 serial_irq 中断驱动改动后回归。
+      修复建议: 串口接收改环形缓冲并在 IRQ 里尽快搬移
+      (现疑似 IRQ 内处理/缓冲过小), 或输入节流; 加大
+      行缓冲与 input_drops 统计粒度辅助定位。
+T45 P 三种非法输入全部友好报错。
+T46 P (分段口径) 多实例累计 ≥15 分钟: 主测试+补测 6 实例
+      运行段 + 2×5 分钟闲置实例(见下), 除 T37/T44 两个
+      已单独报告的回归外全程无 FATAL。
+
+【新发现(清单外)】
+N1'' P0' ATA 读写路径失效/不稳定(详见 T37): 枚举正常但
+      读写失败/死亡, 多任务或中断改动引入, 建议优先定位
+      (atawrite 内部每步打点)。
+N2'' P1 快速输入丢字(详见 T44): serial_irq 中断驱动在
+      ≥50 字节/秒连续输入时丢字符; 修复=环形缓冲+IRQ 快搬。
+N3' 提示 ps 输出程序名目前是 "hello"/"echo"(内置名),
+      ELF 程序跑 ps 时也应记 "hello.elf"(指南 T30 预期
+      程序名记录, 当前 elf 实例 ps 无 elf 行)。(轻微)
+
+【修复优先级建议】
+P0  N1'' ATA 读写回归(atawrite write error/ataread no disk/
+    死亡) —— 指向多任务/中断环境与 PIO 驱动的交互
+P0  N2'' 串口快速输入丢字(影响所有批量输入场景)
+P2  T40 文案复测 + T38 回补 + N3' ps 程序名
+
+【已通过无需再动的部分】(42 项)
+★多任务切换(T29 提示符恢复)、ps ZOMBIE(T30)、重复加载(T31)、
+GETCHAR(T32)、双输出(T33)、ELF 加载器全链(user hello.elf/
+路径加载/坏路径报错/ls /bin)、图形上屏(T1)、[BOOT] 打点(T2)、
+版本双一致(T3)、PMM clamp(T5)、RAMFS/路径/权限全链
+(T10-T28)、ATA 枚举与 32 行 hexdump(T34-T36)、输入源切换
+(T40 功能/T41)、Tab(T42)、clear 像素(T43)、友好报错(T45)。
+
+【T46/T9 分段长稳观察】
+(多实例累计 ≥15 分钟: 主测试 1 实例 + 补测 6 实例运行段 +
+2 个 5 分钟闲置实例并行; 除已单独报告的 T37/T44 回归外
+无 FATAL、uptime 各实例均正常。)
