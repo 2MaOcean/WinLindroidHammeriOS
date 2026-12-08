@@ -56,8 +56,10 @@ jobs:
           tail -60 qemu.log
           # 显式断言报告：失败可见（bash -e 下 !grep 的失败点难定位）
           FAIL=0
-          check(){ grep -q "$1" qemu.log && echo "ASSERT-PASS: $1" || { echo "ASSERT-FAIL: $1"; FAIL=1; } }
-          ncheck(){ grep -q "$1" qemu.log && { echo "ASSERT-FAIL(no): $1"; FAIL=1; } || echo "ASSERT-PASS(no): $1"; }
+          # grep -qF：断言锚点含字面方括号（[DEV]/[LINK]/[lp0]），-q 正则模式
+          # 会把 [DEV] 当字符类永远匹配不上（v0.6.17 首跑实锤）
+          check(){ grep -qF "$1" qemu.log && echo "ASSERT-PASS: $1" || { echo "ASSERT-FAIL: $1"; FAIL=1; } }
+          ncheck(){ grep -qF "$1" qemu.log && { echo "ASSERT-FAIL(no): $1"; FAIL=1; } || echo "ASSERT-PASS(no): $1"; }
           check "Kernel init complete"
           check "Hello from Ring 3"
           check "exited with code 0"
