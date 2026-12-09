@@ -70,6 +70,20 @@ static const char *exception_messages[] = {
 
 void idt_handler(registers_t *regs) {
     if (regs->int_no < 32) {
+        // v0.6.19（广义 P3 异常回收）：Ring3 用户程序异常不再停机——
+        // 标记 ZOMBIE(crashed) 后切回 shell，内核安然无恙。
+        // Ring0（内核自身）异常仍走 FATAL（内核栈已坏，无安全回收路径）。
+        if ((regs->cs & 3) == 3 && regs->int_no != 8) {
+            // 真机听声辨异常保留（QEMU 静默）
+            panic_beep(regs->int_no == 14 ? 3 : 1);
+            console_puts("\n[USER] crashed: ");
+            console_puts(exception_messages[regs->int_no]);
+            console_puts("\nError Code: "); console_puthex32(regs->err_code);
+            console_puts("\nEIP: "); console_puthex32(regs->eip);
+            console_puts("\n");
+            console_flush();
+            proc_notify_crash(regs->int_no, regs->err_code, regs->eip); // 不返回
+        }
         // 真机听声辨异常：页故障 3 短哔，其余 1 短哔（QEMU 静默）
         panic_beep(regs->int_no == 14 ? 3 : 1);
 
@@ -102,7 +116,9 @@ void idt_handler(registers_t *regs) {
 
     if (regs->int_no == 32) {
         g_timer_ticks++; // PIT 时钟
-        proc_schedule_tick(); // 抢占调度挂钩（单任务时快速返回）
+        // v0.6.19：抢占调度挂钩——任务1 在跑且时间片耗尽时切回 shell
+        //（frame_esp = 当前中断帧，抢占恢复时经 preempt_entry_asm iret）
+        proc_schedule_tick((uint32_t)regs);
     }
     else if (regs->int_no == 33) { keyboard_interrupt_handler(); }
     else if (regs->int_no == 36) { serial_interrupt_handler(); } // IRQ4 串口

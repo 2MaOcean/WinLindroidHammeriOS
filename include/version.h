@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.18-beta (serial OE forensics)"
+#define WLH_VERSION "v0.6.19-beta (preemptive P3)"
 
 #endif

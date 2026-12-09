@@ -45,6 +45,14 @@ jobs:
           printf 'echo print-me > /dev/lp0\r\n' > /tmp/cin; sleep 6
           printf 'ln /home/user/pd/m.txt /home/user/srn/m.txt.lnk\r\n' > /tmp/cin; sleep 6
           printf 'cat /home/user/srn/m.txt.lnk\r\n' > /tmp/cin; sleep 5
+          # v0.6.19 广义 P3：Ring3 异常回收 + 抢占时间片 + kill
+          printf 'user bad\r\n' > /tmp/cin; sleep 6
+          printf 'ver\r\n' > /tmp/cin; sleep 5
+          printf 'ps\r\n' > /tmp/cin; sleep 5
+          printf 'user spin\r\n' > /tmp/cin; sleep 8
+          printf 'ver\r\n' > /tmp/cin; sleep 5
+          printf 'kill\r\n' > /tmp/cin; sleep 5
+          printf 'ps\r\n' > /tmp/cin; sleep 6
           printf 'ps\r\n' > /tmp/cin; sleep 6
           printf 'user\r\n' > /tmp/cin; sleep 10
           printf 'ps\r\n' > /tmp/cin; sleep 6
@@ -75,6 +83,12 @@ jobs:
           check "nav-note"
           check "[lp0] PRINT: print-me"
           check "Created link /home/user/srn/m.txt.lnk"
+          # v0.6.19 广义 P3：异常回收（系统不停机）+ 抢占（spin 死循环中 shell 活着）
+          check "[USER] crashed"
+          check "Invalid Opcode"
+          check "CRASH(f=6)"
+          check "SPIN"
+          check "killed"
           # 注：boot 提示"disk has saved data"仅在盘上有签名时出现——
           # CI 盘是全新 truncate 的（无签名），不应断言此行
           check "shell ready"

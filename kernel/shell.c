@@ -203,7 +203,14 @@ void shell_run(void) {
         while (1) {
             console_poll_input();       // 串口输入轮询 -> 输入环形缓冲
             char c = input_getchar();
-            if (c == 0) { __asm__ volatile("hlt"); continue; }
+            if (c == 0) {
+                // v0.6.19 抢占调度：空闲即让出 CPU 给被抢占的 user 任务
+                //（时间片轮转的另一半——任务1 每 100ms 获得 CPU，
+                //  shell 每 100ms 获得一次输入检查机会）
+                proc_resume_preempted();
+                __asm__ volatile("hlt");
+                continue;
+            }
 
             if (c == '\n' || c == '\r') {
                 console_putc('\n');
@@ -238,7 +245,8 @@ void shell_run(void) {
             console_puts("  srn                                 # refresh navigator dirs\n");
             console_puts("  perm <restricted|user|admin|root>   # demo level switch\n");
             console_puts("  input <serial|keyboard|both>        # input source\n");
-            console_puts("  user [hello|echo]                   # run Ring3 program (halts on exit)\n");
+            console_puts("  user [hello|echo|spin|bad]          # run Ring3 program (v0.6.19)\n");
+            console_puts("  kill                                # terminate user program\n");
             console_puts("  ps                                  # process table\n");
             console_puts("  ata                                 # ATA/ATAPI devices\n");
             console_puts("  (ata 暂停)\n");
@@ -383,6 +391,14 @@ void shell_run(void) {
         else if (streq(cmd, "srn")) {
             // v0.6.17：刷新 srn 导航目录（重建设备链接）并列出内容
             devfs_srn_cmd();
+        }
+        else if (streq(cmd, "kill")) {
+            // v0.6.19：终止当前 user 任务（抢占调度配套）
+            if (proc_kill_user()) {
+                console_puts("[PROC] user program killed\n");
+            } else {
+                console_puts("kill: no user program running\n");
+            }
         }
         else if (streq(cmd, "ln")) {
             // v0.6.17：ln <target> <linkname>——创建符号链接

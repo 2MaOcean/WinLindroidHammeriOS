@@ -1,6 +1,8 @@
 #include "vfs.h"
 #include "hello_elf_bin.h"
 #include "echo_elf_bin.h"
+#include "spin_elf_bin.h"
+#include "bad_elf_bin.h"
 #include "heap.h"
 #include "console.h"
 #include "ata.h"     // v0.6.17：设备节点读写路由到 ATA
@@ -169,6 +171,11 @@ void vfs_init(void) {
         console_puts("[VFS] /bin/hello.elf preset (P3 ELF loader)\n");
     if (preset_file(bin, "echo.elf", echo_elf_bin, ECHO_ELF_BIN_SIZE) == 0)
         console_puts("[VFS] /bin/echo.elf preset\n");
+    // v0.6.19 广义 P3 演示：抢占调度（spin 死循环）+ 异常回收（bad #UD）
+    if (preset_file(bin, "spin.elf", spin_elf_bin, SPIN_ELF_BIN_SIZE) == 0)
+        console_puts("[VFS] /bin/spin.elf preset (preempt demo)\n");
+    if (preset_file(bin, "bad.elf", bad_elf_bin, BAD_ELF_BIN_SIZE) == 0)
+        console_puts("[VFS] /bin/bad.elf preset (crash-recovery demo)\n");
 
     cwd = user; // 启动即落在 User 家目录
     console_puts("[VFS] RAMFS mounted at / (home/user, root, dev, system, tmp, bin)\n");

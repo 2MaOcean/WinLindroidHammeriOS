@@ -11,7 +11,7 @@ LDFLAGS := -m elf_i386 -T linker.ld
 HDRS := $(wildcard include/*.h)
 CSRC := $(wildcard kernel/*.c)
 COBJ := $(patsubst kernel/%.c,build/%.o,$(CSRC))
-AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o build/enter_user.asm.o build/switch_task.asm.o
+AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o build/enter_user.asm.o build/switch_task.asm.o build/proc.asm.o
 OBJS := $(AOBJ) $(COBJ)
 
 all: build/wlhios-kernel.elf
@@ -41,6 +41,21 @@ build/echo.elf: build/echo_elf.o | build
 build/echo_elf_bin.h: build/echo.elf | build
 >python3 tools/bin2h.py build/echo.elf echo_elf_bin > $@
 
+# v0.6.19 抢占/异常回收演示程序（广义 P3）
+build/spin_elf.o: user/spin_elf.S | build
+>$(NASM) -f elf32 -o $@ $<
+build/spin.elf: build/spin_elf.o | build
+>$(LD) -m elf_i386 -Ttext=0x00400000 -e _start -s -o $@ build/spin_elf.o
+build/spin_elf_bin.h: build/spin.elf | build
+>python3 tools/bin2h.py build/spin.elf spin_elf_bin > $@
+
+build/bad_elf.o: user/bad_elf.S | build
+>$(NASM) -f elf32 -o $@ $<
+build/bad.elf: build/bad_elf.o | build
+>$(LD) -m elf_i386 -Ttext=0x00400000 -e _start -s -o $@ build/bad_elf.o
+build/bad_elf_bin.h: build/bad.elf | build
+>python3 tools/bin2h.py build/bad.elf bad_elf_bin > $@
+
 # 内核汇编入口
 build/%.asm.o: boot/%.asm | build
 >$(NASM) -f elf32 $< -o $@
@@ -63,9 +78,9 @@ build/hello_bin.h: build/hello.bin
 build/echo_bin.h: build/echo.bin
 >python3 tools/bin2h.py build/echo.bin echo_bin > $@
 
-build/user.o: build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h
+build/user.o: build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h build/spin_elf_bin.h build/bad_elf_bin.h
 
-build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h
+build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h build/spin_elf_bin.h build/bad_elf_bin.h
 >$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 iso: build/wlhios-kernel.elf

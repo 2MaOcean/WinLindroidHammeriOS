@@ -222,8 +222,12 @@ void user_exit_return(registers_t* regs) {
     proc_notify_exit(g_exit_code);
 }
 
-// 退出后回收用户全部页（映射解除+物理页归还）。由 proc_spawn_user 切回后调用
+// 退出后回收用户全部页（映射解除+物理页归还）。
+// v0.6.19：由终结路径统一调用（notify_exit / notify_crash / kill）。
+// ★同时清 g_in_user——崩溃/kill 路径不经过 user_exit_return，若不清，
+// 标志残留导致后续 user_start 无声失败（spin/hello 全部 exit=-2 实锤）。
 void user_cleanup(void) {
+    g_in_user = 0;
     for (int i = 0; i < g_map_n; i++) {
         uint32_t p = vmm_unmap_page(g_map_virt[i]);
         if (p) pmm_free_page((void*)p);
