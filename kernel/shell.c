@@ -201,7 +201,10 @@ void shell_run(void) {
 
         len = 0;
         while (1) {
-            console_poll_input();       // 串口输入轮询 -> 输入环形缓冲
+            // v0.6.20：去掉 console_poll_input——它把 shell 上下文拉到的
+            // 字节也 input_push，与 IRQ4 构成双生产者竞态（丢字符/丢行
+            // 边界的统一根因）。input_getchar 已含 cli 窗口内直拉 +
+            // 紧急恢复，单生产者模型下不再需要 poll。
             char c = input_getchar();
             if (c == 0) {
                 // v0.6.19 抢占调度：空闲即让出 CPU 给被抢占的 user 任务

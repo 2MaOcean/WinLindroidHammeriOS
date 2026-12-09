@@ -2,7 +2,8 @@
 #include "console.h"
 #include "types.h"
 
-#define INPUT_BUF_SIZE 1024
+#define INPUT_BUF_SIZE 4096  // v0.6.20：1024→4096（8KB 静态）——单次粘贴
+                             // 批量可 >1KB（80 行=1040B 曾直接打满），扩容吸收
 static char buffer[INPUT_BUF_SIZE];
 static volatile int head = 0;
 static volatile int tail = 0;
@@ -17,6 +18,9 @@ void input_set_source(int src_flags) {
 int input_get_source(void) { return source; }
 int input_source_active(int src_flag) { return (source & src_flag) != 0; }
 
+// v0.6.20：唯一调用方 = IRQ4 serial handler（单生产者铁律恢复）。
+// 旧版 shell 上下文（poll/getchar 兜底）也 push——双生产者并发写 head
+// 是 v0.6.15-v0.6.19 间歇丢字/丢行边界/误报 drops 的统一根因。
 void input_push(char c) {
     int next = (head + 1) % INPUT_BUF_SIZE;
     if (next != tail) {
@@ -30,16 +34,30 @@ void input_push(char c) {
 uint32_t input_get_drops(void) { return g_drops; }
 
 char input_getchar(void) {
-    // 空闲轮询兜底(v0.6.15)：shell 空闲时本函数被高频调用，主动拉取
-    // 让 UART FIFO 尽快清空——纯 IRQ 消费延迟高，QEMU 前端 FIFO 满即丢
-    // (0.02s 间隔丢 88% 实测)。拉取路径的 RBR 并发已由 console_getchar
-    // 的 cli 保护消除(v0.6.14 的竞态根因)。
+    // v0.6.20 重写（修 P0 输入链，用户 oe 取证实锤）：
+    // 旧版兜底路径（队列空时 console_getchar 拉到字节再 input_push）使
+    // input_push 拥有两个生产者——IRQ4 handler 与 shell 上下文并发
+    // 写 head：SPSC 环形被破坏 → 字节覆盖丢失（低速随机丢单字符/丢
+    // '\n' 造成行边界丢失，20 行粘贴全部并作错命令）+ head 错乱误判
+    // 队满（drops=134 但总字节远小于 1023）。
+    // 修复：拉取的字节**直接返回，不经过队列**；且拉取在 cli 窗口内
+    // 完成（IRQ 不能插队入队，杜绝"先拉新字节、后消费旧字节"的乱序）。
+    // 从此 input_push 仅 IRQ handler 一个生产者，SPSC 前提恢复。
+    unsigned long f;
+    __asm__ volatile("pushfl; popl %0; cli" : "=r"(f));
+    char c = 0;
     if (head == tail) {
-        char sc = console_getchar();
-        if (sc) input_push(sc);
+        c = console_getchar();   // cli 窗口内直拉 UART（console_getchar 自身 cli 嵌套安全）
+    } else {
+        c = buffer[tail];
+        tail = (tail + 1) % INPUT_BUF_SIZE;
     }
-    if (head == tail) return 0;
-    char c = buffer[tail];
-    tail = (tail + 1) % INPUT_BUF_SIZE;
+    if (f & 0x200) __asm__ volatile("sti");
+    if (c && !input_source_active(INPUT_SRC_SERIAL)
+        && (c == '\r' || c == '\n')) {
+        // keyboard-only 下的串口回车紧急恢复（原 console_poll_input 逻辑移入）
+        input_set_source(INPUT_SRC_BOTH);
+        console_puts("\n[INPUT] Serial Enter detected: input source switched back to both.\n");
+    }
     return c;
 }
