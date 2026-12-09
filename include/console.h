@@ -18,5 +18,8 @@ void console_poll_input(void);
 // IRQ4 串口接收中断(v0.6.14):读空 FIFO 推入输入队列
 void serial_interrupt_handler(void);
 uint32_t serial_irq_count(void);
+// v0.6.18：UART FIFO 溢出（overrun）计数——丢字节取证：
+// oe>0 = 字节到达但 FIFO 溢出（消费慢/批量投递）；oe=0 且丢 = 未到达 UART
+uint32_t serial_oe_count(void);
 
 #endif

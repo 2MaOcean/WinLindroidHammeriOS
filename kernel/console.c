@@ -22,8 +22,14 @@ static void serial_init(void) {
     outb(SERIAL_PORT + 3, 0x03);
     // v0.6.15: FIFO trigger 从 14B(0xC7) 改 1B(0xC1)——QEMU 前端突发投递
     // 在 trigger=14 下会塞满 16B FIFO, 溢出丢字节(55 条 0.02s 间隔丢一半实锤);
-    // trigger=1 每字节即中断, IRQ handler 读空 FIFO, 不满
-    outb(SERIAL_PORT + 2, 0xC1);
+    // trigger=1 每字节即中断, IRQ handler 读空 FIFO, 不满。
+    // v0.6.18 反思（用户质疑"不是 QEMU 问题"复查）：trigger=1 让每个字节
+    // 一次 IRQ，TCG 下每次中断都是 vmexit（处理 ~几十 us），字节高速到达时
+    // IRQ 积压反而使 16B FIFO 更易溢出——消费端被自己拖慢。
+    // trigger=8(0xC9)：8B 触发一次 IRQ，handler while 循环一次读空 16B；
+    // IRQ 次数 ÷8，投递批 ≤16B 时 handler 全收（剩余 8B 缓冲垫）。
+    // 是否真溢出由 OE 计数取证（handler 读 LSR bit1），不再靠猜。
+    outb(SERIAL_PORT + 2, 0xC9);
     outb(SERIAL_PORT + 4, 0x0B);
     // v0.6.14：开接收中断（IER bit0）——多任务后 shell 主循环不再轮询
     // 串口，突发输入（CI 批量喂命令/用户粘贴）靠 IRQ4 中断收进队列，
@@ -36,8 +42,10 @@ static void serial_init(void) {
 // 轮询，此逻辑必须在中断里做）
 static uint32_t g_serial_irqs = 0;
 static uint32_t g_serial_rx = 0;   // IRQ4 收到的总字节数
+static uint32_t g_serial_oe = 0;   // FIFO 溢出（overrun）次数——丢字节取证
 uint32_t serial_irq_count(void) { return g_serial_irqs; }
 uint32_t serial_rx_count(void) { return g_serial_rx; }
+uint32_t serial_oe_count(void) { return g_serial_oe; }
 void serial_interrupt_handler(void) {
     g_serial_irqs++;
     while (inb(SERIAL_PORT + 5) & 1) {
@@ -51,6 +59,11 @@ void serial_interrupt_handler(void) {
         }
         // keyboard-only 下的其他串口字节：丢弃（与轮询版行为一致）
     }
+    // v0.6.18：LSR bit1 = Overrun Error——RBR 里的字节未被及时读走就被
+    // 新字节覆盖。这是丢字节在"芯片层"的唯一直接证据：
+    //   oe 增长 → FIFO 溢出（消费跟不上或前端批量塞）
+    //   oe=0 却丢 → 字节从未到达 UART（前端/宿主侧丢失）
+    if (inb(SERIAL_PORT + 5) & 0x02) g_serial_oe++;
 }
 
 // 当前 EFLAGS 的 IF 位（中断是否开启）

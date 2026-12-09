@@ -297,6 +297,8 @@ void shell_run(void) {
             { extern uint32_t serial_irq_count(void); console_put_dec(serial_irq_count()); }
             console_puts(" rx=");
             { extern uint32_t serial_rx_count(void); console_put_dec(serial_rx_count()); }
+            console_puts(" oe=");
+            console_put_dec(serial_oe_count());
             console_puts(" input_drops=");
             console_put_dec(input_get_drops());
             console_puts("\n");
