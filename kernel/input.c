@@ -43,8 +43,12 @@ char input_getchar(void) {
     // 修复：拉取的字节**直接返回，不经过队列**；且拉取在 cli 窗口内
     // 完成（IRQ 不能插队入队，杜绝"先拉新字节、后消费旧字节"的乱序）。
     // 从此 input_push 仅 IRQ handler 一个生产者，SPSC 前提恢复。
+#if defined(__x86__)
     unsigned long f;
     __asm__ volatile("pushfl; popl %0; cli" : "=r"(f));
+#else
+    unsigned long f = 0;   // aarch64：DAIF 保存/屏蔽（无中断驱动时不必要，恒单核轮询）
+#endif
     char c = 0;
     if (head == tail) {
         c = console_getchar();   // cli 窗口内直拉 UART（console_getchar 自身 cli 嵌套安全）
@@ -52,7 +56,9 @@ char input_getchar(void) {
         c = buffer[tail];
         tail = (tail + 1) % INPUT_BUF_SIZE;
     }
+#if defined(__x86__)
     if (f & 0x200) __asm__ volatile("sti");
+#endif
     if (c && !input_source_active(INPUT_SRC_SERIAL)
         && (c == '\r' || c == '\n')) {
         // keyboard-only 下的串口回车紧急恢复（原 console_poll_input 逻辑移入）

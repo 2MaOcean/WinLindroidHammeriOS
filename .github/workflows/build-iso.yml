@@ -109,3 +109,39 @@ jobs:
             build/wlhios.iso
             build/kernel.asm
             build/kernel.syms
+
+  # ============ v0.6.22 P3 多架构：aarch64 原生内核构建+冒烟 ============
+  build-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu qemu-system-arm
+      - name: Build aarch64 kernel
+        run: |
+          make build/wlhios-arm64.elf
+          aarch64-linux-gnu-objdump -f build/wlhios-arm64.elf | grep aarch64
+      - name: Smoke test (aarch64 native)
+        run: |
+          # 喂命令：echo>file → cat 读回 → ls → meminfo（RAMFS 全链）
+          printf 'echo arm64-ci > /home/user/ci.txt\ncat /home/user/ci.txt\nls /home/user\nmeminfo\n' > /tmp/cin64
+          (tail -f /tmp/cin64 | timeout 60 qemu-system-aarch64 -machine virt -cpu cortex-a57 -display none -vga none -serial stdio -kernel build/wlhios-arm64.elf > qemu64.log 2>&1) &
+          sleep 20
+          FAIL=0
+          check(){ grep -qF "$1" qemu64.log && echo "A64-PASS: $1" || { echo "A64-FAIL: $1"; FAIL=1; } }
+          check "aarch64 native"
+          check "aarch64 shell ready"
+          check "Wrote 9 bytes"
+          check "arm64-ci"
+          check "a64.txt" 
+          check "heap: used="
+          echo "A64-SMOKE-RESULT: FAIL=$FAIL"
+          tail -30 qemu64.log
+          exit $FAIL
+      - name: Upload aarch64 kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wlhios-arm64
+          path: build/wlhios-arm64.elf

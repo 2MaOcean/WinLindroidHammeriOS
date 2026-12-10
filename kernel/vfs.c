@@ -1,4 +1,5 @@
 #include "vfs.h"
+#ifndef WLH_MINIMAL
 #include "hello_elf_bin.h"
 #include "echo_elf_bin.h"
 #include "spin_elf_bin.h"
@@ -6,6 +7,7 @@
 #include "heap.h"
 #include "console.h"
 #include "ata.h"     // v0.6.17：设备节点读写路由到 ATA
+#endif
 
 // RAMFS：内存文件系统（内核重启即失）。
 // v0.3.2 重构：文件数据改为 512B 块链——
@@ -167,6 +169,7 @@ void vfs_init(void) {
     fs_node_t* bin = new_node("bin", VFS_DIR);
     bin->owner = PERM_ROOT;
     attach(root, bin);
+#ifndef WLH_MINIMAL
     if (preset_file(bin, "hello.elf", hello_elf_bin, HELLO_ELF_BIN_SIZE) == 0)
         console_puts("[VFS] /bin/hello.elf preset (P3 ELF loader)\n");
     if (preset_file(bin, "echo.elf", echo_elf_bin, ECHO_ELF_BIN_SIZE) == 0)
@@ -176,6 +179,7 @@ void vfs_init(void) {
         console_puts("[VFS] /bin/spin.elf preset (preempt demo)\n");
     if (preset_file(bin, "bad.elf", bad_elf_bin, BAD_ELF_BIN_SIZE) == 0)
         console_puts("[VFS] /bin/bad.elf preset (crash-recovery demo)\n");
+#endif
 
     cwd = user; // 启动即落在 User 家目录
     console_puts("[VFS] RAMFS mounted at / (home/user, root, dev, system, tmp, bin)\n");
