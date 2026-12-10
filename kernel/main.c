@@ -10,6 +10,10 @@
 #include "vfs.h"
 #include "persist.h"
 #include "devfs.h"   // v0.6.17：/dev 设备枚举 + srn 导航目录
+#include "pci.h"     // v0.6.21：真机 PCI 枚举（AHCI/e1000）
+#include "ahci.h"    // v0.6.21：AHCI/SATA 真机驱动
+#include "net.h"     // v0.6.21：e1000 + ARP/IP/ICMP/DHCP
+#include "fat.h"     // v0.6.21：FAT32 只读导入挂载
 #include "gfx.h"
 #include "types.h"
 
@@ -83,6 +87,11 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
     pic_init();
     idt_init();          // 异常 + PIT/键盘中断 + int 0x80 系统调用门
     persist_init();      // P3：ATA 扫描 + 磁盘有签名则自动恢复 RAMFS（须在 IDT/PIC 之后，IRQ14）
+    // v0.6.21 真机支持：PCI 枚举 → AHCI/SATA → e1000 网卡 → FAT32 挂载
+    pci_scan();          post_code(0x6A);
+    ahci_init();         post_code(0x6B);
+    net_init();          post_code(0x6C);
+    fat_mount();         post_code(0x6D);
     devfs_populate();    // v0.6.17：/dev/sdX 设备节点 + srn 导航目录设备链接（须在 ata_scan 后）
     pit_init();          // 100Hz 时钟
     post_code(0x80);

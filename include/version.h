@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.20-beta (input chain fix)"
+#define WLH_VERSION "v0.6.21-beta (real hw: pci+ahci+net+fat)"
 
 #endif

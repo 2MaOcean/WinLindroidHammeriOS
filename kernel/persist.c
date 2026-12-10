@@ -15,7 +15,10 @@
 // 目录不单独存——load 时按文件路径逐级 vfs_create 建目录。
 // 全部走 ATA PIO 单扇区读写（ata_write_lba/ata_read_lba），无 DMA。
 
-#define PERSIST_BASE_LBA 2000u
+// v0.6.21：基址 2000→61000——FAT32 分区从 LBA2048 起（对齐），
+// persist 移到 32MB 盘尾部分区外（65536 扇区盘的 61000+500 区），
+// 与 FAT 共存互不覆盖。旧盘数据不迁移（测试盘重建）。
+#define PERSIST_BASE_LBA 61000u
 #define PERSIST_MAX_SECTORS 500u          // 预算 256KB
 #define PERSIST_MAGIC 0x50484C57u         // "WLHP" 小端
 #define PERSIST_VER 1u

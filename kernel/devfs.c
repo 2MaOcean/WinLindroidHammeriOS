@@ -30,7 +30,12 @@ static void disk_name(int d, char* buf, int buflen) {
 }
 
 void devfs_populate(void) {
-    int n = ata_disk_count();
+    // v0.6.21：盘源优先 AHCI（真机 SATA），无 AHCI 时回退 ATA PIO
+    //（dev_id 约定：0-1 = ATA 盘，16+d = AHCI 盘——vfs.c dev_read 路由区分）
+    extern int ahci_disk_count(void);
+    extern uint32_t ahci_disk_sectors(int);
+    int n = ahci_disk_count() > 0 ? ahci_disk_count() : ata_disk_count();
+    int use_ahci = ahci_disk_count() > 0;
     for (int d = 0; d < n && d < ATA_MAX_DISKS; d++) {
         char nm[8];
         disk_name(d, nm, sizeof(nm));
@@ -42,11 +47,13 @@ void devfs_populate(void) {
         path[p] = '\0';
         // 幂等：已存在则跳过（重复 populate 不重复挂节点）
         if (vfs_resolve_link(path)) continue;
-        int rc = vfs_mknod_dev(path, (uint32_t)d, ata_disk_sectors(d) * 512u, PERM_ROOT);
+        uint32_t dev_id = use_ahci ? (16u + (uint32_t)d) : (uint32_t)d;
+        uint32_t cap = (use_ahci ? ahci_disk_sectors(d) : ata_disk_sectors(d)) * 512u;
+        int rc = vfs_mknod_dev(path, dev_id, cap, PERM_ROOT);
         if (rc == VFS_OK) {
             console_puts("[DEV] /dev/");
             console_puts(nm);
-            console_puts(" (ATA disk)\n");
+            console_puts(use_ahci ? " (AHCI/SATA disk)\n" : " (ATA disk)\n");
         }
     }
     // lp0 虚拟打印机：属主 User——普通用户也能演示打印

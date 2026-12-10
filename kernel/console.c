@@ -158,6 +158,12 @@ void console_put_dec(uint32_t v) {
     while (i) console_putc(b[--i]);
 }
 
+void console_put_hex8(uint8_t v) {
+    const char* h = "0123456789ABCDEF";
+    console_putc(h[(v >> 4) & 0xF]);
+    console_putc(h[v & 0xF]);
+}
+
 // ==========================================
 // 串口输入专门接口 (与键盘驱动解耦)
 // ==========================================

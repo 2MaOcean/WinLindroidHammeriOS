@@ -457,11 +457,17 @@ static int dev_read(fs_node_t* node, uint32_t offset, char* buf, uint32_t buflen
     // 低于属主等级的读取直接拒绝（cat 显示 read error）
     if (perm_get_level() < node->owner) return -1;
     if (offset % VFS_BLOCK_SIZE != 0) return -1; // 设备读按 512B 对齐
+    // v0.6.21：盘源路由——dev_id 16+d = AHCI/SATA，0-1 = ATA PIO
+    extern int ahci_read_lba48(int d, uint64_t lba, uint16_t* buf);
+    int use_ahci = node->dev_id >= 16;
     uint32_t copied = 0;
     while (copied < buflen) {
         uint16_t sect[256];
-        if (ata_read_lba_d((int)node->dev_id, (offset + copied) / VFS_BLOCK_SIZE, sect) != 0)
-            return copied ? (int)copied : -1;
+        uint32_t lba = (offset + copied) / VFS_BLOCK_SIZE;
+        int r = use_ahci
+            ? ahci_read_lba48((int)(node->dev_id - 16), (uint64_t)lba, sect)
+            : ata_read_lba_d((int)node->dev_id, lba, sect);
+        if (r != 0) return copied ? (int)copied : -1;
         uint32_t can = buflen - copied;
         if (can > VFS_BLOCK_SIZE) can = VFS_BLOCK_SIZE;
         k_memcpy(buf + copied, (const char*)sect, can);
@@ -482,12 +488,17 @@ static int dev_write(fs_node_t* node, const char* data, uint32_t len) {
         console_puts("\n");
         return VFS_OK;
     }
-    // ATA 盘整段写：512B 对齐（保护：设备节点属主 Root 已挡普通用户）
+    // ATA/AHCI 盘整段写：512B 对齐（保护：设备节点属主 Root 已挡普通用户）
     if (len % VFS_BLOCK_SIZE != 0) return VFS_EINVAL;
+    extern int ahci_write_lba48(int d, uint64_t lba, const uint16_t* buf);
+    int use_ahci = node->dev_id >= 16;
     for (uint32_t off = 0; off < len; off += VFS_BLOCK_SIZE) {
-        if (ata_write_lba_d((int)node->dev_id, off / VFS_BLOCK_SIZE,
-                            (const uint16_t*)(data + off)) != 0)
-            return VFS_EINVAL;
+        uint32_t lba = off / VFS_BLOCK_SIZE;
+        int r = use_ahci
+            ? ahci_write_lba48((int)(node->dev_id - 16), (uint64_t)lba,
+                               (const uint16_t*)(data + off))
+            : ata_write_lba_d((int)node->dev_id, lba, (const uint16_t*)(data + off));
+        if (r != 0) return VFS_EINVAL;
     }
     return VFS_OK;
 }

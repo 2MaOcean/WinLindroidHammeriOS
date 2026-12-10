@@ -2,6 +2,7 @@
 #include "console.h"
 #include "syscall.h"
 #include "proc.h"
+#include "net.h"    // v0.6.21：net_poll（PIT tick 内网卡轮询）
 
 struct idt_entry { uint16_t base_low; uint16_t sel; uint8_t always0; uint8_t flags; uint16_t base_high; } __attribute__((packed));
 struct idt_ptr { uint16_t limit; uint32_t base; } __attribute__((packed));
@@ -119,6 +120,8 @@ void idt_handler(registers_t *regs) {
         // v0.6.19：抢占调度挂钩——任务1 在跑且时间片耗尽时切回 shell
         //（frame_esp = 当前中断帧，抢占恢复时经 preempt_entry_asm iret）
         proc_schedule_tick((uint32_t)regs);
+        // v0.6.21：网卡轮询收包（ARP/ICMP/DHCP 应答）——100Hz 驱动协议栈
+        net_poll();
     }
     else if (regs->int_no == 33) { keyboard_interrupt_handler(); }
     else if (regs->int_no == 36) { serial_interrupt_handler(); } // IRQ4 串口

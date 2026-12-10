@@ -13,6 +13,7 @@
 #include "persist.h"
 #include "ata.h"
 #include "devfs.h"   // v0.6.17：srn 导航目录命令
+#include "pci.h"     // v0.6.21：lspci
 #include "types.h"
 
 // 交互式 Shell（串口）。所有权限判断走内核全局权限状态与 VFS 属主模型。
@@ -394,6 +395,39 @@ void shell_run(void) {
         else if (streq(cmd, "srn")) {
             // v0.6.17：刷新 srn 导航目录（重建设备链接）并列出内容
             devfs_srn_cmd();
+        }
+        else if (streq(cmd, "lspci")) {
+            // v0.6.21：PCI 设备列表（真机/QEMU 通用）
+            int n = 0;
+            for (int i = 0; i < 16; i++) if (pci_get(i)) n = i + 1;
+            console_puts("PCI devices: ");
+            console_put_dec((uint32_t)n);
+            console_puts("\n");
+            for (int i = 0; i < n; i++) {
+                const pci_dev_t* d = pci_get(i);
+                console_put_dec((uint32_t)d->bus); console_puts(":");
+                console_put_hex8(d->dev); console_puts(".");
+                console_put_dec((uint32_t)d->fn);
+                console_puts("  class ");
+                console_put_hex8(d->class_code); console_put_hex8(d->subclass);
+                console_puts("  vendor "); console_put_hex8(d->vendor_id >> 8);
+                console_put_hex8(d->vendor_id & 0xFF);
+                console_puts(" device "); console_put_hex8(d->device_id >> 8);
+                console_put_hex8(d->device_id & 0xFF);
+                console_puts("\n");
+            }
+        }
+        else if (streq(cmd, "ifconfig")) {
+            extern void net_ifconfig_cmd(void);
+            net_ifconfig_cmd();
+        }
+        else if (streq(cmd, "ping")) {
+            extern void net_ping_cmd(const char*);
+            net_ping_cmd(args);
+        }
+        else if (streq(cmd, "mount")) {
+            extern void fat_mount_cmd(void);
+            fat_mount_cmd();
         }
         else if (streq(cmd, "kill")) {
             // v0.6.19：终止当前 user 任务（抢占调度配套）
