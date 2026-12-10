@@ -25,7 +25,7 @@ jobs:
           sudo apt-get install -y qemu-system-x86
           truncate -s 8M /tmp/disk.img
           mkfifo /tmp/cin
-          (tail -f /tmp/cin | timeout 280 qemu-system-i386 -cdrom build/wlhios.iso -hda /tmp/disk.img -m 64 -display none -vga std -serial stdio > qemu.log 2>&1) &
+          (tail -f /tmp/cin | timeout 280 qemu-system-i386 -cdrom build/wlhios.iso -hda /tmp/disk.img -m 64 -display none -vga std -serial stdio -device e1000,netdev=n0 -netdev user,id=n0 > qemu.log 2>&1) &
           # 同步等待 shell ready（TCG 下 GRUB 计时不稳，固定 sleep 不可靠）
           for i in $(seq 1 90); do grep -q "shell ready" qemu.log && break; sleep 1; done
           # 分批喂命令（TCG 串口输出慢 + 16B FIFO，批量灌入会丢字节——实测）
@@ -94,7 +94,9 @@ jobs:
           check "shell ready"
           ncheck "Single-task demo"
           ncheck "unknown boot protocol"
-          ncheck "fallback"
+          # v0.6.21 网络栈：e1000 + DHCP（SLIRP 应答）或 fallback IP
+          check "e1000 ready"
+          check "10.0.2.15"
           ncheck "FATAL"
           echo "SMOKE-RESULT: FAIL=$FAIL"
           exit $FAIL
