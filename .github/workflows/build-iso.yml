@@ -128,15 +128,14 @@ jobs:
         run: |
           # 分批喂命令（TCG 串口一次性灌多行会丢行边界）：
           # echo>file → cat 读回 → ls → meminfo（RAMFS 全链）
-          rm -f qemu64.log
-          (timeout 90 qemu-system-aarch64 -machine virt -cpu cortex-a57 -display none -vga none -serial stdio -kernel build/wlhios-arm64.elf > qemu64.log 2>&1) &
-          QPID=$!
+          rm -f qemu64.log /tmp/cin64 && mkfifo /tmp/cin64
+          (tail -f /tmp/cin64 | timeout 90 qemu-system-aarch64 -machine virt -cpu cortex-a57 -display none -vga none -serial stdio -kernel build/wlhios-arm64.elf > qemu64.log 2>&1) &
           sleep 12
-          printf 'echo arm64-ci > /home/user/ci.txt\n' > /proc/$QPID/fd/0 2>/dev/null || true
+          printf 'echo arm64-ci > /home/user/ci.txt\n' > /tmp/cin64
           sleep 4
-          printf 'cat /home/user/ci.txt\n' > /proc/$QPID/fd/0 2>/dev/null || true
+          printf 'cat /home/user/ci.txt\n' > /tmp/cin64
           sleep 4
-          printf 'ls /home/user\nmeminfo\n' > /proc/$QPID/fd/0 2>/dev/null || true
+          printf 'ls /home/user\nmeminfo\n' > /tmp/cin64
           sleep 5
           FAIL=0
           check(){ grep -qF "$1" qemu64.log && echo "A64-PASS: $1" || { echo "A64-FAIL: $1"; FAIL=1; } }
@@ -148,7 +147,7 @@ jobs:
           check "heap: used="
           echo "A64-SMOKE-RESULT: FAIL=$FAIL"
           tail -30 qemu64.log
-          kill $QPID 2>/dev/null || true
+          pkill -f qemu-system-aarch64 2>/dev/null || true
           exit $FAIL
       - name: Upload aarch64 kernel
         uses: actions/upload-artifact@v4
