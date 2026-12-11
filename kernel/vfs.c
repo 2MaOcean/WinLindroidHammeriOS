@@ -1,12 +1,12 @@
 #include "vfs.h"
-#ifndef WLH_MINIMAL
-#include "hello_elf_bin.h"
-#include "echo_elf_bin.h"
-#include "spin_elf_bin.h"
-#include "bad_elf_bin.h"
 #include "heap.h"
 #include "console.h"
 #include "ata.h"     // v0.6.17：设备节点读写路由到 ATA
+#ifndef WLH_MINIMAL
+#include "hello_elf_bin.h"   // 仅 i386 构建（arm64 无 ELF loader，WLH_MINIMAL 跳过）
+#include "echo_elf_bin.h"
+#include "spin_elf_bin.h"
+#include "bad_elf_bin.h"
 #endif
 
 // RAMFS：内存文件系统（内核重启即失）。
