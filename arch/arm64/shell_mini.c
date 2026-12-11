@@ -4,6 +4,7 @@
 #include "console.h"
 #include "vfs.h"
 #include "heap.h"
+#include "pmm.h"
 #include "permission.h"
 #include "input.h"
 #include "types.h"
