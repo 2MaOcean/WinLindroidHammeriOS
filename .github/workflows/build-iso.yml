@@ -143,7 +143,7 @@ jobs:
           check "aarch64 shell ready"
           check "Wrote 9 bytes"
           check "arm64-ci"
-          check "a64.txt"
+          check "ci.txt  9 bytes"
           check "heap: used="
           echo "A64-SMOKE-RESULT: FAIL=$FAIL"
           tail -30 qemu64.log
