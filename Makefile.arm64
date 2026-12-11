@@ -1,0 +1,29 @@
+# ============ v0.6.22 P3 多架构：aarch64 原生内核 ============
+A64_CC  := aarch64-linux-gnu-gcc
+A64_LD  := aarch64-linux-gnu-ld
+A64_FLAGS := -ffreestanding -fno-pie -fno-stack-protector -fno-builtin -Wall -Wextra -O2 -mgeneral-regs-only -Iinclude -Ibuild
+A64_OBJS := build/arm64/start.o build/arm64/console.o build/arm64/mem.o \
+            build/arm64/main64.o build/arm64/shell_mini.o build/arm64/vfs.o \
+            build/arm64/input.o build/arm64/perm.o build/arm64/stubs.o
+
+build/arm64/start.o: arch/arm64/start.S | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/console.o: arch/arm64/console.c | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/mem.o: arch/arm64/mem.c | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/main64.o: arch/arm64/main64.c $(HDRS) | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/shell_mini.o: arch/arm64/shell_mini.c $(HDRS) | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/vfs.o: kernel/vfs.c $(HDRS) | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/input.o: kernel/input.c $(HDRS) | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/perm.o: kernel/permission.c $(HDRS) | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+build/arm64/stubs.o: arch/arm64/stubs.c | build
+>$(A64_CC) $(A64_FLAGS) -c $< -o $@
+
+build/wlhios-arm64.elf: $(A64_OBJS) linker64.ld
+>$(A64_LD) -T linker64.ld -o $@ $(A64_OBJS)
