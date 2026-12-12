@@ -56,6 +56,34 @@ char input_getchar(void) {
         c = buffer[tail];
         tail = (tail + 1) % INPUT_BUF_SIZE;
     }
+    // v0.6.23：CRLF 归一化——"\r\n" 作为一个回车递交（消费掉紧跟的 '\n'）。
+    // 修复：CI 脚本/粘贴发送 "cmd\r\n" 时，旧逻辑递出 '\r'+('\n') 两个
+    // 回车——shell 只吃 '\r'，残留 '\n' 会被下一个读者（如 Linux 程序
+    // 的 read(0)）当成空行。Windows 风格换行与 Unix 换行在此归一。
+    if (c == '\r') {
+        // cli 窗口内消费后续 '\n'（避免与 IRQ 生产者交错）
+#if defined(__x86__)
+        if (head != tail) {
+            char n2 = buffer[tail];
+            if (n2 == '\n') tail = (tail + 1) % INPUT_BUF_SIZE;
+        } else {
+            char n2 = console_getchar();
+            if (n2 == '\n') c = '\n';
+            else if (n2) {
+                // 非 '\n'：塞回队列（仍是单生产者窗口内操作）
+                int next = (head + 1) % INPUT_BUF_SIZE;
+                if (next != tail) { buffer[head] = n2; head = next; }
+            }
+            goto done_crlf;
+        }
+        c = '\n';
+done_crlf:;
+#else
+        if (head != tail && buffer[tail] == '\n')
+            tail = (tail + 1) % INPUT_BUF_SIZE;
+        c = '\n';
+#endif
+    }
 #if defined(__x86__)
     if (f & 0x200) __asm__ volatile("sti");
 #endif
