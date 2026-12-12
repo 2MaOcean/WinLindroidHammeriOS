@@ -15,6 +15,8 @@
 // Linux ABI 系统调用分发（syscall.c 的 int 0x80 handler 调用）
 void lnxabi_handler(registers_t* regs);
 
+// ELF 加载完成后设置映像末端：brk 从映像之后开始，避免覆盖程序段
+void lnxabi_set_image_end(uint32_t end);
 // 用户任务结束时释放 fd 表与 brk/mmap 页（notify_exit/crash/kill 路径）
 void lnxabi_task_cleanup(void);
 

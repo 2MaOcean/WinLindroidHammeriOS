@@ -7,6 +7,7 @@
 #include "console.h"
 #include "proc.h"
 #include "vfs.h"
+#include "lnxabi.h"
 #include "types.h"
 
 // Ring3 用户程序加载与往返（v0.6.11 起任务式切换）：
@@ -93,6 +94,7 @@ static int elf_load_user(fs_node_t* f, uint32_t* out_entry) {
     if (e_phentsize < 32 || e_phnum > 16) return -1;
     if (e_phoff + (uint32_t)e_phnum * e_phentsize > f->size) return -1;
     if (!e_entry || e_entry < 0x1000u || e_entry >= USER_VIRT_LIMIT) return -1;
+    uint32_t image_end = 0;
 
     for (uint16_t i = 0; i < e_phnum; i++) {
         uint8_t ph[32];
@@ -106,6 +108,7 @@ static int elf_load_user(fs_node_t* f, uint32_t* out_entry) {
         if (p_vaddr < 0x1000u || p_memsz == 0) return -1;
         if (p_vaddr + p_memsz > USER_VIRT_LIMIT) return -1;
         if (p_offset > f->size || p_filesz > f->size - p_offset) return -1;
+        if (p_vaddr + p_memsz > image_end) image_end = p_vaddr + p_memsz;
 
         for (uint32_t off = 0; off < p_memsz; off += PAGE_SIZE) {
             uint32_t va = (p_vaddr + off) & ~0xFFFu;
@@ -121,6 +124,8 @@ static int elf_load_user(fs_node_t* f, uint32_t* out_entry) {
         }
     }
     *out_entry = e_entry;
+    // Linux ABI：brk 从最高 PT_LOAD 的末端起，不能覆盖程序段
+    lnxabi_set_image_end(image_end);
     return 0;
 }
 

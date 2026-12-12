@@ -21,11 +21,14 @@ extern int map_user_page(uint32_t virt);
 // 用户堆（brk/mmap2）：从 0x08000000 起（恒等区内、代码 0x400000 之后），
 // 页粒度 map_user_page 登记，任务终结时随 user_cleanup 全量回收。
 
-#define LNX_BRK_BASE 0x08000000u
-#define LNX_BRK_MAX  0x07000000u   // brk 区上限跨度（保护）
+// brk 起点由 ELF 映像末端决定（真实 Linux 程序常链接到 0x08048000，
+// 固定在 0x08000000 会让堆向程序段生长并覆盖它）。
+#define LNX_BRK_LIMIT 0x20000000u
+#define LNX_MMAP_TOP  0x80000000u
 
-static uint32_t g_brk = LNX_BRK_BASE;       // 当前 program break
-static uint32_t g_mmap_top = LNX_BRK_BASE + LNX_BRK_MAX; // mmap 从高往低
+static uint32_t g_brk_base = 0;             // 当前程序映像末端（页对齐）
+static uint32_t g_brk = 0;                  // 当前 program break
+static uint32_t g_mmap_top = LNX_MMAP_TOP;  // mmap 从高往低，远离映像/栈
 static volatile int g_stdin_wait = 0;       // Linux 程序正阻塞在 read(0)
 
 // shell 只在 Linux 程序真正等待标准输入时让出键盘/串口；
@@ -90,8 +93,9 @@ static uint32_t sys_write(uint32_t fd, uint32_t ubuf, uint32_t len) {
         // 直接按字节拷新数据更稳）
         const char* src = (const char*)(unsigned long)ubuf;
         for (uint32_t i = 0; i < len; i++) wbuf[f->off + i] = src[i];
-        // 后缀保留：旧文件 off+len 之后的部分
-        char tail[16384];
+        // 后缀保留：旧文件 off+len 之后的部分。
+        // 必须静态分配：任务1 的内核栈仅 8KB，栈上放 16KB 会越界。
+        static char tail[16384];
         uint32_t tailn = 0;
         if (f->node->size > f->off + len) {
             tailn = f->node->size - (f->off + len);
@@ -186,8 +190,8 @@ static uint32_t sys_lseek(uint32_t fd, uint32_t off, uint32_t whence) {
 // brk(addr)：0 = 查询；addr 扩展/收缩 break（页粒度映射）
 static uint32_t sys_brk(uint32_t addr) {
     if (addr == 0) return g_brk;
-    if (addr < LNX_BRK_BASE) return g_brk;
-    if (addr > LNX_BRK_BASE + LNX_BRK_MAX) return g_brk;
+    if (addr < g_brk_base) return g_brk;
+    if (addr > LNX_BRK_LIMIT) return g_brk;
     // 页粒度扩展：[旧页界, 新页界) 补映射
     uint32_t old_top = (g_brk + 4095u) & ~4095u;
     uint32_t new_top = (addr + 4095u) & ~4095u;
@@ -283,10 +287,17 @@ void lnxabi_handler(registers_t* regs) {
     }
 }
 
+// ELF 映像末端（最高 PT_LOAD 的 vaddr+memsz）决定 brk 起点。
+void lnxabi_set_image_end(uint32_t end) {
+    g_brk_base = (end + 4095u) & ~4095u;
+    g_brk = g_brk_base;
+    g_mmap_top = LNX_MMAP_TOP;
+}
+
 // 任务终结：重置 fd 表与 brk/mmap（页由 user_cleanup 统一回收）
 void lnxabi_task_cleanup(void) {
     g_stdin_wait = 0;
     fd_table_reset();
-    g_brk = LNX_BRK_BASE;
-    g_mmap_top = LNX_BRK_BASE + LNX_BRK_MAX;
+    g_brk = g_brk_base;
+    g_mmap_top = LNX_MMAP_TOP;
 }
