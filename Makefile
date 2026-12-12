@@ -99,7 +99,7 @@ clean:
 
 # v0.6.23 Linux 应用兼容：真实 Linux i386 ELF 测试程序（无 libc，裸 syscall）
 build/lnx.elf: user/lnxapp.c | build
->i686-linux-gnu-gcc -m32 -static -nostdlib -ffreestanding -fno-pie -fno-stack-protector -O1 -o $@ $<
+>$(CC) -m32 -static -nostdlib -ffreestanding -fno-pie -fno-stack-protector -O1 -o $@ $<
 build/lnx_elf_bin.h: build/lnx.elf | build
 >python3 tools/bin2h.py build/lnx.elf lnx_elf_bin > $@
 
