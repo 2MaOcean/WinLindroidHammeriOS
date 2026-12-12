@@ -33,6 +33,7 @@ static const user_prog_t k_progs[] = {
 #define PROG_COUNT (sizeof(k_progs) / sizeof(k_progs[0]))
 
 static volatile int g_in_user = 0;
+static int g_lnxabi = 0;   // v0.6.23：所有 RAMFS ELF 统一 Linux ABI；裸内置程序走旧号段
 static int g_exit_code = 0;
 // 本次运行登记的 (虚拟页, 物理页) 对——退出后 user_cleanup 统一回收。
 // ELF 段可跨多页，单 code/stack 变量不再够用（v0.6.12 防泄漏扩展）
@@ -50,7 +51,7 @@ uint32_t user_gpr_mirror[8] = {0};
 extern void enter_user_mode(uint32_t entry, uint32_t stack);
 
 // ---- 页登记/映射/回收（统一走这里，保证 cleanup 全量回收） ----
-static int map_user_page(uint32_t virt) {
+int map_user_page(uint32_t virt) {
     if (g_map_n >= USER_PAGES_MAX) return -1;
     // 注意：不能用 vmm_translate 做"已映射复用"——vmm_init 建了 128MB
     // 恒等映射，任何用户地址的 PTE 都 present（U/S=0），复用会跳过
@@ -123,8 +124,11 @@ static int elf_load_user(fs_node_t* f, uint32_t* out_entry) {
     return 0;
 }
 
+int user_is_lnxabi(void) { return g_lnxabi; }
+
 int user_start(const char* name) {
     if (g_in_user) return -1;
+    g_lnxabi = 0;
 
     uint32_t entry = USER_CODE_VIRT;
     const user_prog_t* prog = &k_progs[0]; // 缺省 hello
@@ -188,6 +192,7 @@ int user_start(const char* name) {
         console_puts("[USER] ELF loaded from ");
         console_puts(path);
         console_puts("\n");
+        g_lnxabi = 1;   // Linux ABI 程序：syscall 走 lnxabi_handler
     }
 
     // 用户栈页（映射到用户空间顶）
@@ -228,6 +233,8 @@ void user_exit_return(registers_t* regs) {
 // 标志残留导致后续 user_start 无声失败（spin/hello 全部 exit=-2 实锤）。
 void user_cleanup(void) {
     g_in_user = 0;
+    extern void lnxabi_task_cleanup(void);
+    lnxabi_task_cleanup();
     for (int i = 0; i < g_map_n; i++) {
         uint32_t p = vmm_unmap_page(g_map_virt[i]);
         if (p) pmm_free_page((void*)p);

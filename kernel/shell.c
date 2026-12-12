@@ -202,6 +202,15 @@ void shell_run(void) {
 
         len = 0;
         while (1) {
+            // v0.6.23：仅 Linux 程序阻塞于 read(0) 时输入独占；
+            // 计算型/spin 程序仍由 shell 接受命令（抢占+kill 不回归）。
+            extern int user_is_lnxabi(void);
+            extern int lnxabi_stdin_waiting(void);
+            if (proc_user_active() && user_is_lnxabi() && lnxabi_stdin_waiting()) {
+                proc_resume_preempted();
+                __asm__ volatile("hlt");
+                continue;
+            }
             // v0.6.20：去掉 console_poll_input——它把 shell 上下文拉到的
             // 字节也 input_push，与 IRQ4 构成双生产者竞态（丢字符/丢行
             // 边界的统一根因）。input_getchar 已含 cli 窗口内直拉 +
@@ -249,7 +258,7 @@ void shell_run(void) {
             console_puts("  srn                                 # refresh navigator dirs\n");
             console_puts("  perm <restricted|user|admin|root>   # demo level switch\n");
             console_puts("  input <serial|keyboard|both>        # input source\n");
-            console_puts("  user [hello|echo|spin|bad]          # run Ring3 program (v0.6.19)\n");
+            console_puts("  user [name]                         # Ring3 ELF / Linux app (lnx)\n");
             console_puts("  kill                                # terminate user program\n");
             console_puts("  ps                                  # process table\n");
             console_puts("  ata                                 # ATA/ATAPI devices\n");

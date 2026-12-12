@@ -78,9 +78,9 @@ build/hello_bin.h: build/hello.bin
 build/echo_bin.h: build/echo.bin
 >python3 tools/bin2h.py build/echo.bin echo_bin > $@
 
-build/user.o: build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h build/spin_elf_bin.h build/bad_elf_bin.h
+build/user.o: build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h build/spin_elf_bin.h build/bad_elf_bin.h build/lnx_elf_bin.h
 
-build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h build/spin_elf_bin.h build/bad_elf_bin.h
+build/wlhios-kernel.elf: $(OBJS) linker.ld build/hello_bin.h build/echo_bin.h build/hello_elf_bin.h build/echo_elf_bin.h build/spin_elf_bin.h build/bad_elf_bin.h build/lnx_elf_bin.h
 >$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 iso: build/wlhios-kernel.elf
@@ -96,5 +96,11 @@ clean:
 >rm -rf build
 
 .PHONY: all iso run clean
+
+# v0.6.23 Linux 应用兼容：真实 Linux i386 ELF 测试程序（无 libc，裸 syscall）
+build/lnx.elf: user/lnxapp.c | build
+>i686-linux-gnu-gcc -m32 -static -nostdlib -ffreestanding -fno-pie -fno-stack-protector -O1 -o $@ $<
+build/lnx_elf_bin.h: build/lnx.elf | build
+>python3 tools/bin2h.py build/lnx.elf lnx_elf_bin > $@
 
 include Makefile.arm64

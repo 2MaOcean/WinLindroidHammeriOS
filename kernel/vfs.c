@@ -7,6 +7,7 @@
 #include "echo_elf_bin.h"
 #include "spin_elf_bin.h"
 #include "bad_elf_bin.h"
+#include "lnx_elf_bin.h"
 #endif
 
 // RAMFS：内存文件系统（内核重启即失）。
@@ -179,6 +180,9 @@ void vfs_init(void) {
         console_puts("[VFS] /bin/spin.elf preset (preempt demo)\n");
     if (preset_file(bin, "bad.elf", bad_elf_bin, BAD_ELF_BIN_SIZE) == 0)
         console_puts("[VFS] /bin/bad.elf preset (crash-recovery demo)\n");
+    // v0.6.23 Linux 应用兼容：真实 Linux i386 ELF（int 0x80 ABI）
+    if (preset_file(bin, "lnx.elf", lnx_elf_bin, LNX_ELF_BIN_SIZE) == 0)
+        console_puts("[VFS] /bin/lnx.elf preset (Linux app)\n");
 #endif
 
     cwd = user; // 启动即落在 User 家目录

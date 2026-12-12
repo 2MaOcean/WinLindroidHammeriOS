@@ -60,6 +60,12 @@ jobs:
           printf 'user echo.elf\r\n' > /tmp/cin; sleep 6
           printf 'ok\r\n' > /tmp/cin; sleep 6
           printf 'ps\r\n' > /tmp/cin; sleep 6
+          # v0.6.23 Linux 应用兼容：真实 i386 Linux ELF（无 libc、int 0x80）
+          printf 'user lnx\r\n' > /tmp/cin; sleep 8
+          printf 'ci-linux-line\r\n' > /tmp/cin; sleep 4
+          printf '\r\n' > /tmp/cin; sleep 6
+          printf 'cat /home/user/lnx-file.txt\r\n' > /tmp/cin; sleep 5
+          printf 'ver\r\n' > /tmp/cin; sleep 4
           pkill -f qemu-system || true
           tail -60 qemu.log
           # 显式断言报告：失败可见（bash -e 下 !grep 的失败点难定位）
@@ -94,6 +100,13 @@ jobs:
           check "shell ready"
           ncheck "Single-task demo"
           ncheck "unknown boot protocol"
+          # v0.6.23 Linux ABI：控制台交互 + 文件 + brk + mmap2
+          check "[LNX] uname: WLH-Linux / wlhios"
+          check "echo: ci-linux-line"
+          check "[LNX] file: linux-file-ok"
+          check "[LNX] brk: BRK-OK"
+          check "[LNX] mmap2: MMAP-OK"
+          check "[LNX] bye"
           # v0.6.21 网络栈：e1000 + DHCP（SLIRP 应答）或 fallback IP
           check "e1000 ready"
           check "10.0.2.15"

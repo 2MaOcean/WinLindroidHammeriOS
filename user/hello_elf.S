@@ -1,27 +1,23 @@
-; WinLindroidHammeriOS 首个 RAMFS ELF 用户程序（P3 ELF loader 演示）
-; 构建为标准 ELF32 可执行（ld -Ttext=0x00400000），内核启动时预置到
-; RAMFS /bin/hello.elf，`user hello.elf` 从文件系统加载运行。
-; 与内嵌裸机器码的 hello.S 区分文案以便测试判定。
+; WinLindroidHammeriOS RAMFS ELF 用户程序（P3 ELF loader 演示）
+; v0.6.23：迁移到标准 Linux i386 ABI——write(1,msg,len)=4、exit(0)=1。
+; 与内嵌裸机器码 hello.S（旧号段）区分；所有 ELF 程序统一走 lnxabi。
 [bits 32]
 
 section .text
 global _start
 _start:
-    mov esi, msg
-.char_loop:
-    lodsb
-    test al, al
-    jz .done
-    movzx ebx, al
-    mov eax, 0            ; SYS_PUTCHAR
+    mov eax, 4            ; Linux write(fd=1, buf=msg, len)
+    mov ebx, 1
+    mov ecx, msg
+    mov edx, msg_end - msg
     int 0x80
-    jmp .char_loop
-.done:
-    mov eax, 3            ; SYS_EXIT
-    mov ebx, 0
+
+    mov eax, 1            ; Linux exit(0)
+    xor ebx, ebx
     int 0x80
 .spin:
     jmp .spin
 
 section .data
-msg: db "Hello from RAMFS ELF program (P3 loader)!", 13, 10, "ELF32 loaded from /bin via vfs_read", 13, 10, 0
+msg: db "Hello from RAMFS ELF program (P3 loader)!", 13, 10, "ELF32 loaded from /bin via vfs_read", 13, 10
+msg_end:

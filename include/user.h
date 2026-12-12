@@ -10,5 +10,7 @@ int user_start(const char* name);
 void user_cleanup(void);
 // SYS_EXIT 系统调用回调：伪造中断帧返回进入前的内核上下文
 void user_exit_return(registers_t* regs);
+// v0.6.23：用户页登记映射（lnxabi 的 brk/mmap2 扩展用户地址空间用）
+int map_user_page(uint32_t virt);
 
 #endif

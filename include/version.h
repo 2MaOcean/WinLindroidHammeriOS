@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.22-beta (arm64 native)"
+#define WLH_VERSION "v0.6.23-beta (Linux app compat)"
 
 #endif
