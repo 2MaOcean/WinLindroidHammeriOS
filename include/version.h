@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.24-beta (persist base fix)"
+#define WLH_VERSION "v0.6.25-beta (multi-channel install)"
 
 #endif

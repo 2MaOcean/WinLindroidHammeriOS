@@ -13,6 +13,7 @@
 #include "persist.h"
 #include "ata.h"
 #include "devfs.h"   // v0.6.17：srn 导航目录命令
+#include "install.h" // v0.6.25：多通道安装
 #include "pci.h"     // v0.6.21：lspci
 #include "types.h"
 
@@ -20,6 +21,17 @@
 
 #define LINE_MAX 256   // 行缓冲（v0.5.1 曾为 128：127 字符处静默截断，实测回归）
 #define ARG_MAX 96
+
+static int streq_i(const char* a, const char* b) {
+    while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return 0;
+        a++; b++;
+    }
+    return *a == *b;
+}
 
 static int streq(const char* a, const char* b) { while (*a && *b) { if (*a != *b) return 0; a++; b++; } return *a == *b; }
 static int klen(const char* s) { int n = 0; while (s[n]) n++; return n; }
@@ -260,6 +272,8 @@ void shell_run(void) {
             console_puts("  input <serial|keyboard|both>        # input source\n");
             console_puts("  user [name]                         # Ring3 ELF / Linux app (lnx)\n");
             console_puts("  kill                                # terminate user program\n");
+            console_puts("  installmnt [name]                   # install .elf from FAT32 /mnt (Admin+)\n");
+            console_puts("  installb <name> <bytes>             # install via serial base64 (Admin+)\n");
             console_puts("  ps                                  # process table\n");
             console_puts("  ata                                 # ATA/ATAPI devices\n");
             console_puts("  (ata 暂停)\n");
@@ -437,6 +451,61 @@ void shell_run(void) {
         else if (streq(cmd, "mount")) {
             extern void fat_mount_cmd(void);
             fat_mount_cmd();
+        }
+        else if (streq(cmd, "installmnt")) {
+            // v0.6.25：从 FAT32 外部存储安装（/mnt → /bin），Admin+
+            if (perm_get_level() < PERM_ADMIN) {
+                console_puts("installmnt: requires Admin or above\n");
+                audit_denied("installmnt", args);
+                continue;
+            }
+            extern int install_from_mnt(const char*);
+            int n = install_from_mnt(args);
+            if (n < 0) console_puts("installmnt: failed (mount a FAT32 disk first: needs a disk with FAT volume)\n");
+        }
+        else if (streq(cmd, "installb")) {
+            // v0.6.25：串口 base64 安装 installb <name> <total_bytes>
+            // 协议：内核回 READY，发送方逐行发 base64（每行<=4000 字符），
+            // 内核每 3KB 回 ACK <got>/<total>，收满回 INSTALLED。
+            if (perm_get_level() < PERM_ADMIN) {
+                console_puts("installb: requires Admin or above\n");
+                audit_denied("installb", args);
+                continue;
+            }
+            char* sp = args;
+            while (*sp && *sp != ' ') sp++;
+            if (!*sp) { console_puts("usage: installb <name> <total_bytes>\n"); continue; }
+            *sp = '\0'; sp++;
+            while (*sp == ' ') sp++;
+            uint32_t total = 0; int ok = *sp != 0;
+            while (*sp) { if (*sp < '0' || *sp > '9') { ok = 0; break; } total = total * 10 + (uint32_t)(*sp - '0'); sp++; }
+            if (!ok || total == 0 || total > 8u * 1024u * 1024u) {
+                console_puts("installb: bad size (1..8388608)\n"); continue;
+            }
+            if (klen(args) >= VFS_MAX_NAME) { console_puts("installb: name too long\n"); continue; }
+            char path[96];
+            int p = 0;
+            const char* pre = "/bin/";
+            while (*pre) path[p++] = *pre++;
+            for (int k = 0; args[k] && p < 94; k++) path[p++] = args[k];
+            path[p] = 0;
+            extern int installb_receive(void*, uint32_t, char[], int);
+            uint32_t saved = perm_get_level();
+            perm_set_level(PERM_SUPERROOT);
+            fs_node_t* dst = 0;
+            if (vfs_resolve_link(path)) vfs_delete(path);
+            int rc = vfs_create(path, VFS_FILE, &dst);
+            if (rc != VFS_OK || !dst) {
+                perm_set_level(saved);
+                console_puts("installb: cannot create "); console_puts(path); console_puts("\n");
+                continue;
+            }
+            console_puts("READY "); console_put_dec(total); console_puts("\n");
+            char linebuf[4096];
+            int rr = installb_receive(dst, total, linebuf, (int)sizeof(linebuf));
+            perm_set_level(saved);
+            if (rr == 0) { console_puts("INSTALLED "); console_puts(path); console_puts("\n"); }
+            else console_puts("INSTALLED-ERROR\n");
         }
         else if (streq(cmd, "kill")) {
             // v0.6.19：终止当前 user 任务（抢占调度配套）

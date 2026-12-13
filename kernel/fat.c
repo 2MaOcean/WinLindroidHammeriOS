@@ -101,10 +101,19 @@ int fat_mount(void) {
             if (type == 0x0B || type == 0x0C) { plba = start; break; }
         }
         if (!plba) {
-            console_puts("[FAT] MBR ok but no FAT32 partition\n");
-            return -1;
+            // MBR 有签名但无 FAT32 分区——回退探测：LBA0 自身是否 FAT32 卷头
+            //（整盘 FAT 卷/U 盘免分区布局；BS_FilSysType @82 = "FAT32"）
+            if (sec[11] == 0 && sec[12] == 2 && sec[82]=='F' && sec[83]=='A'
+                && sec[84]=='T' && sec[85]=='3' && sec[86]=='2') {
+                console_puts("[FAT] no partition, using whole-disk FAT32 volume\n");
+                g_part_lba = 0;
+            } else {
+                console_puts("[FAT] MBR ok but no FAT32 partition\n");
+                return -1;
+            }
+        } else {
+            g_part_lba = plba;
         }
-        g_part_lba = plba;
     } else {
         // 无 MBR：检查 LBA0 是否 FAT32 卷头（BPB 字节/扇区=512 + FAT 数>0）
         uint16_t bps = sec[11] | (sec[12] << 8);
