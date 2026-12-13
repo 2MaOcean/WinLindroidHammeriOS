@@ -14,6 +14,7 @@
 #include "ata.h"
 #include "devfs.h"   // v0.6.17：srn 导航目录命令
 #include "install.h" // v0.6.25：多通道安装
+#include "gui.h"     // v0.6.26：图形桌面
 #include "pci.h"     // v0.6.21：lspci
 #include "types.h"
 
@@ -272,6 +273,7 @@ void shell_run(void) {
             console_puts("  input <serial|keyboard|both>        # input source\n");
             console_puts("  user [name]                         # Ring3 ELF / Linux app (lnx)\n");
             console_puts("  kill                                # terminate user program\n");
+            console_puts("  gui                                 # flat desktop (Enter/Esc)\n");
             console_puts("  installmnt [name]                   # install .elf from FAT32 /mnt (Admin+)\n");
             console_puts("  installb <name> <bytes>             # install via serial base64 (Admin+)\n");
             console_puts("  ps                                  # process table\n");
@@ -451,6 +453,10 @@ void shell_run(void) {
         else if (streq(cmd, "mount")) {
             extern void fat_mount_cmd(void);
             fat_mount_cmd();
+        }
+        else if (streq(cmd, "gui")) {
+            // v0.6.26 图形桌面（现代扁平化）：Esc 退回字符 shell
+            gui_run();
         }
         else if (streq(cmd, "installmnt")) {
             // v0.6.25：从 FAT32 外部存储安装（/mnt → /bin），Admin+

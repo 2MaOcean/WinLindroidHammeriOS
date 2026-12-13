@@ -347,3 +347,105 @@ int gfx_init(uint32_t mbi_addr) {
     }
     return -1;
 }
+
+
+// ============ v0.6.26 图形桌面绘图原语（gui.c 用） ============
+
+static inline void gfx_pixel(uint32_t x, uint32_t y, uint32_t rgb) {
+    if (!active || x >= fb_w || y >= fb_h) return;
+    uint32_t* line = (uint32_t*)(fb + y * fb_pitch);
+    line[x] = pixel_from_rgb(rgb);
+}
+
+// 填充矩形（扁平设计的基础）
+void gfx_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb) {
+    if (!active) return;
+    uint32_t px = pixel_from_rgb(rgb);
+    for (uint32_t yy = 0; yy < h; yy++) {
+        if (y + yy >= fb_h) break;
+        uint32_t* line = (uint32_t*)(fb + (y + yy) * fb_pitch);
+        for (uint32_t xx = 0; xx < w; xx++) {
+            if (x + xx >= fb_w) break;
+            line[x + xx] = px;
+        }
+    }
+}
+
+// 圆角矩形（扁平卡片；r=圆角半径，逐行收缩）
+void gfx_fill_round(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                    uint32_t rgb, uint32_t r) {
+    if (!active) return;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    for (uint32_t yy = 0; yy < h; yy++) {
+        uint32_t inset = 0;
+        if (yy < r) {
+            // 圆角四分之一：内缩 = r - sqrt(r^2 - (r-y)^2)
+            uint32_t dy = r - yy;
+            uint32_t dx = r;
+            // 整数近似：从 dy*r 估算（足够扁平观感）
+            while (dx > 0 && (uint64_t)dx * dx + (uint64_t)dy * dy > (uint64_t)r * r) dx--;
+            inset = r - dx;
+        } else if (yy >= h - r) {
+            uint32_t dy = yy - (h - r - 1);
+            uint32_t dx = r;
+            while (dx > 0 && (uint64_t)dx * dx + (uint64_t)dy * dy > (uint64_t)r * r) dx--;
+            inset = r - dx;
+        }
+        uint32_t* line = (uint32_t*)(fb + (y + yy) * fb_pitch);
+        for (uint32_t xx = inset; xx + inset < w; xx++) {
+            if (x + xx >= fb_w) break;
+            line[x + xx] = pixel_from_rgb(rgb);
+        }
+    }
+}
+
+// 像素定位文字（GUI 用；ch 为 8x16 网格但可从任意像素 x/y 起）
+void gfx_text_at(uint32_t x, uint32_t y, const char* s, uint32_t fg, uint32_t bg) {
+    if (!active) return;
+    uint32_t save_fg = fg_p, save_bg = bg_p;
+    (void)save_fg; (void)save_bg;
+    uint32_t nfg = pixel_from_rgb(fg), nbg = pixel_from_rgb(bg);
+    uint32_t px = x;
+    while (*s) {
+        char ch = *s++;
+        if (ch == '\n') { px = x; y += 16; continue; }
+        if (ch < ' ' || ch > '~') ch = '.';
+        const unsigned char* g = font8x16[((unsigned char)ch < FONT8X16_FIRST + FONT8X16_COUNT)
+            ? (unsigned char)ch - FONT8X16_FIRST : 0];
+        for (uint32_t yy = 0; yy < 16; yy++) {
+            if (y + yy >= fb_h) break;
+            uint32_t* line = (uint32_t*)(fb + (y + yy) * fb_pitch);
+            unsigned char bits = g[yy];
+            for (uint32_t xx = 0; xx < 8; xx++) {
+                if (px + xx >= fb_w) break;
+                line[px + xx] = (bits & (0x80u >> xx)) ? nfg : nbg;
+            }
+        }
+        px += 8;
+    }
+}
+
+// 无背景版（透明文字：只画前景像素，用于彩色卡片上）
+void gfx_text_trans(uint32_t x, uint32_t y, const char* s, uint32_t fg) {
+    if (!active) return;
+    uint32_t nfg = pixel_from_rgb(fg);
+    uint32_t px = x;
+    while (*s) {
+        char ch = *s++;
+        if (ch == '\n') { px = x; y += 16; continue; }
+        if (ch < ' ' || ch > '~') ch = '.';
+        const unsigned char* g = font8x16[((unsigned char)ch < FONT8X16_FIRST + FONT8X16_COUNT)
+            ? (unsigned char)ch - FONT8X16_FIRST : 0];
+        for (uint32_t yy = 0; yy < 16; yy++) {
+            if (y + yy >= fb_h) break;
+            uint32_t* line = (uint32_t*)(fb + (y + yy) * fb_pitch);
+            unsigned char bits = g[yy];
+            for (uint32_t xx = 0; xx < 8; xx++) {
+                if (px + xx >= fb_w) break;
+                if (bits & (0x80u >> xx)) line[px + xx] = nfg;
+            }
+        }
+        px += 8;
+    }
+}
