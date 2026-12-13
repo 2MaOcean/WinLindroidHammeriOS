@@ -249,7 +249,11 @@ static int ata_write_lba_once(int io, int drive, uint32_t lba, const uint16_t* b
 }
 
 void ata_dump_lba(uint32_t lba) {
-    uint16_t* buf = (uint16_t*)kmalloc(512); // 堆分配,不再用静态缓冲(防栈区冲突)
+    // v0.6.23 N2'' 修复：旧 kmalloc(512) 时循环读 buf[i+1]（i 到 255）会
+    // 越界 2 字节——堆块恰好落在页尾时读到未映射页 → Page Fault
+    //（ataread 2000 实测崩溃，0/1000 因堆布局不同而幸存）。
+    // 多分配 2 字节余量 + 循环内边界保护，双保险。
+    uint16_t* buf = (uint16_t*)kmalloc(512 + 2);
     if (!buf) { console_puts("ataread: out of memory\n"); return; }
     int r = ata_read_lba(lba, buf);
     if (r == -2) { console_puts("ataread: no ATA disk (try qemu -drive file=disk.img,format=raw,if=ide)\n"); kfree(buf); return; }
@@ -259,7 +263,9 @@ void ata_dump_lba(uint32_t lba) {
             console_puthex32(lba * 512 + i * 2);
             console_puts(": ");
         }
-        console_puthex32(((uint32_t)buf[i + 1] << 16) | buf[i]); // 大端展示两个字节
+        // i+1 越界保护（v0.6.23 N2''）
+        uint32_t hi = (i + 1 < 256) ? buf[i + 1] : 0;
+        console_puthex32(((uint32_t)hi << 16) | buf[i]); // 大端展示两个字节
         i++; // 每行 4 个双字 = 16 字节
         console_puts(" ");
         // v0.6.11 N2' 修复:原条件 i%8==0 判在本轮 i++ 之后(i 序列恒奇数),

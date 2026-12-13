@@ -18,6 +18,14 @@ static i32 sys3(u32 n, u32 a, u32 b, u32 c) {
 static u32 slen(const char* s) { u32 n = 0; while (s[n]) n++; return n; }
 
 static void wr(const char* s) { sys3(4, 1, (u32)s, slen(s)); }   /* write(1,...) */
+static void wr_hex(u32 v) {
+    static const char* H = "0123456789ABCDEF";
+    char b[12]; int i = 0;
+    b[i++] = '0'; b[i++] = 'x';
+    for (int k = 7; k >= 0; k--) b[i++] = H[(v >> (k * 4)) & 0xF];
+    b[i] = 0;
+    wr(b);
+}
 
 void _start(void) {
     /* 1) uname 确认内核（可选失败不阻塞） */
@@ -100,6 +108,16 @@ void _start(void) {
         wr("\n");
     } else {
         wr("[LNX] mmap2 failed\n");
+    }
+
+    /* 6) 未实现的系统调用应返回 -ENOSYS(-38)，而非停机。 */
+    i32 nosys = sys3(393, 0, 0, 0);   /* 393 = getrandom（未实现） */
+    if (nosys == -38) {
+        wr("[LNX] nosys -> -ENOSYS ok\n");
+    } else {
+        wr("[LNX] nosys unexpected: ");
+        wr_hex((u32)nosys);
+        wr("\n");
     }
 
     wr("[LNX] bye\n");

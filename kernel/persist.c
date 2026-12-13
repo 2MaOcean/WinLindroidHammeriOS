@@ -15,11 +15,33 @@
 // 目录不单独存——load 时按文件路径逐级 vfs_create 建目录。
 // 全部走 ATA PIO 单扇区读写（ata_write_lba/ata_read_lba），无 DMA。
 
-// v0.6.21：基址 2000→61000——FAT32 分区从 LBA2048 起（对齐），
-// persist 移到 32MB 盘尾部分区外（65536 扇区盘的 61000+500 区），
-// 与 FAT 共存互不覆盖。旧盘数据不迁移（测试盘重建）。
-#define PERSIST_BASE_LBA 61000u
+// v0.6.23 N1'' 修复：基址按盘容量动态选择——
+//   盘 ≥ 32MB（65536 扇区）→ LBA61000（FAT 分区外的尾部布局，v0.6.21）；
+//   盘 < 32MB → LBA2000（v0.6.16 传统布局）。
+// 旧版固定 61000 使 8MB 盘（16384 扇区）根本装不下：
+// save 写超范围假成功（"saved N files" 照打）、load 读超范围 code=11。
+// 另：save 前检查 base+预算 ≤ 盘容量，杜绝静默越界。
+#define PERSIST_BASE_LARGE 61000u
+#define PERSIST_BASE_SMALL 2000u
+#define PERSIST_LARGE_DISK_SECTORS 65536u  // 32MB
+static uint32_t g_persist_base = PERSIST_BASE_SMALL;
+static uint32_t g_persist_capacity_ok = 0;
+#define PERSIST_BASE_LBA g_persist_base
 #define PERSIST_MAX_SECTORS 500u          // 预算 256KB
+
+static void persist_pick_base(void) {
+    uint32_t sectors = ata_disk_sectors(0);
+    if (sectors == 0) { g_persist_capacity_ok = 0; return; }
+    if (sectors >= PERSIST_LARGE_DISK_SECTORS) {
+        g_persist_base = PERSIST_BASE_LARGE;
+    } else {
+        g_persist_base = PERSIST_BASE_SMALL;
+    }
+    g_persist_capacity_ok = (g_persist_base + PERSIST_MAX_SECTORS + 8u <= sectors);
+    console_puts("[PERSIST] base LBA "); console_put_dec(g_persist_base);
+    console_puts(" (disk "); console_put_dec(sectors);
+    console_puts(" sectors)\n");
+}
 #define PERSIST_MAGIC 0x50484C57u         // "WLHP" 小端
 #define PERSIST_VER 1u
 #define PNAME_MAX 32u
@@ -103,6 +125,11 @@ int persist_save(void) {
 static int persist_save_inner(void) {
     fs_node_t* root = vfs_get_root();
     if (!root) return -1;
+    persist_pick_base();
+    if (!g_persist_capacity_ok) {
+        console_puts("[PERSIST] save refused: base+budget exceeds disk size\n");
+        return -20;
+    }
     save_ctx_t cx; cx.lba = PERSIST_BASE_LBA + 1; cx.count = 0; cx.err = 0;
     save_walk(root, "/", &cx);
     if (cx.err) { console_puts("[PERSIST] save failed code="); console_put_dec(cx.err); console_puts("\n"); return -cx.err; }
@@ -167,7 +194,16 @@ int persist_load(void) {
 
 static int persist_load_inner(void) {
     uint8_t hdr[512];
-    if (ata_read_lba(PERSIST_BASE_LBA, (uint16_t*)hdr) != 0) return -11; // 头扇区读失败
+    persist_pick_base();
+    if (!g_persist_capacity_ok) {
+        console_puts("[PERSIST] load refused: base+budget exceeds disk size\n");
+        return -20;
+    }
+    if (ata_read_lba(PERSIST_BASE_LBA, (uint16_t*)hdr) != 0) {
+        console_puts("[PERSIST] header read failed at LBA "); console_put_dec(PERSIST_BASE_LBA);
+        console_puts("\n");
+        return -11; // 头扇区读失败
+    }
     uint32_t magic = hdr[0] | (hdr[1] << 8) | (hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
     if (magic != PERSIST_MAGIC) return -2; // 无签名
     uint32_t nfiles = hdr[8] | (hdr[9] << 8);
