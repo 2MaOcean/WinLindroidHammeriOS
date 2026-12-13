@@ -14,6 +14,7 @@
 #include "ahci.h"    // v0.6.21：AHCI/SATA 真机驱动
 #include "net.h"     // v0.6.21：e1000 + ARP/IP/ICMP/DHCP
 #include "fat.h"     // v0.6.21：FAT32 只读导入挂载
+#include "pkgs.h"    // v0.6.24：ISO /pkgs 软件装载
 #include "gfx.h"
 #include "types.h"
 
@@ -74,6 +75,9 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
     vmm_init();          post_code(0x30);   // 分页：1:1 128MB + 动态页表到 4GB
     heap_init();         post_code(0x40);
     vfs_init();          post_code(0x50);   // RAMFS + 预置 /home/user /system /tmp
+    // v0.6.24：ISO /pkgs 软件装载（MB2 module；MB1/fallback 无 module tag 时自动空过）
+    if (have_mbi) pkgs_install_from_mbi(mb_info);
+    post_code(0x55);
 
     post_code(0x60);
     // v0.6.10：fallback/MB1 路径（无 multiboot2 信息）也尝试点亮屏幕——

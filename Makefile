@@ -12,7 +12,7 @@ HDRS := $(wildcard include/*.h)
 CSRC := $(wildcard kernel/*.c)
 COBJ := $(patsubst kernel/%.c,build/%.o,$(CSRC))
 AOBJ := build/boot.o build/gdt.asm.o build/interrupt.asm.o build/enter_user.asm.o build/switch_task.asm.o build/proc.asm.o
-OBJS := $(AOBJ) $(COBJ)
+OBJS := $(AOBJ) $(COBJ) build/pkgs.tar.o
 
 all: build/wlhios-kernel.elf
 
@@ -102,5 +102,17 @@ build/lnx.elf: user/lnxapp.c | build
 >$(CC) -m32 -static -nostdlib -ffreestanding -fno-pie -fno-stack-protector -O1 -o $@ $<
 build/lnx_elf_bin.h: build/lnx.elf | build
 >python3 tools/bin2h.py build/lnx.elf lnx_elf_bin > $@
+
+
+# v0.6.24 Linux 软件安装路线1：pkgs.tar 内嵌内核（objcopy 二进制段）
+# 安装软件 = 把 .elf 放进 pkgs/ 目录 → tar → objcopy 进内核 → 重打 ISO
+OBJCOPY := i686-linux-gnu-objcopy
+PKGS_DIR := pkgs
+build/pkgs.tar: $(wildcard $(PKGS_DIR)/*) | build
+>@mkdir -p $(PKGS_DIR)
+>@printf 'placeholder' > $(PKGS_DIR)/.keep 2>/dev/null || true
+>tar cf $@ -C $(PKGS_DIR) .
+build/pkgs.tar.o: build/pkgs.tar
+>$(OBJCOPY) -I binary -O elf32-i386 -B i386 $< $@
 
 include Makefile.arm64
