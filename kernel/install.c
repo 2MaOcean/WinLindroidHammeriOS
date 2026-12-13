@@ -1,6 +1,7 @@
 #include "install.h"
 #include "fat.h"
 #include "vfs.h"
+#include "input.h"
 #include "permission.h"
 #include "console.h"
 #include "types.h"
