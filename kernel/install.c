@@ -26,8 +26,10 @@ static int streq_i(const char* a, const char* b) {
     }
     return *a == *b;
 }
+static char lc(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 static int ends_with_elf(const char* s, int n) {
-    return n > 4 && s[n-4] == '.' && s[n-3] == 'e' && s[n-2] == 'l' && s[n-1] == 'f';
+    // v0.6.25 N2-a：FAT 8.3 名全大写（HELLO.ELF）——大小写不敏感匹配
+    return n > 4 && lc(s[n-4]) == '.' && lc(s[n-3]) == 'e' && lc(s[n-2]) == 'l' && lc(s[n-1]) == 'f';
 }
 
 // 把 src 节点的内容按 4KB 段拷到 dst 节点（覆盖 dst）

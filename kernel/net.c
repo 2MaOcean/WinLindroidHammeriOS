@@ -17,8 +17,17 @@
 
 // ---------------- MMIO 基元 ----------------
 static volatile uint8_t* g_mmio = 0;
-static inline uint32_t rd(uint32_t off) { return *(volatile uint32_t*)(g_mmio + off); }
-static inline void wr(uint32_t off, uint32_t v) { *(volatile uint32_t*)(g_mmio + off) = v; }
+// v0.6.25 N2-b 防护：MMIO 偏移界限（BAR0 128KB 窗口内），
+// 野偏移返回 0/忽略，避免越入未映射页（用户实测 CR2=0x3F002810 触发 PF）
+#define E1000_MMIO_SIZE 0x20000u
+static inline uint32_t rd(uint32_t off) {
+    if (off >= E1000_MMIO_SIZE) return 0;
+    return *(volatile uint32_t*)(g_mmio + off);
+}
+static inline void wr(uint32_t off, uint32_t v) {
+    if (off >= E1000_MMIO_SIZE) return;
+    *(volatile uint32_t*)(g_mmio + off) = v;
+}
 
 #define RX_RING 8
 #define TX_RING 8

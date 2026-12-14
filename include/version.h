@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.26-beta (flat desktop)"
+#define WLH_VERSION "v0.6.27-beta (install fixes)"
 
 #endif

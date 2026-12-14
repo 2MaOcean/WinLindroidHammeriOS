@@ -113,6 +113,6 @@ build/pkgs.tar: $(wildcard $(PKGS_DIR)/*) | build
 >@printf 'placeholder' > $(PKGS_DIR)/.keep 2>/dev/null || true
 >tar cf $@ -C $(PKGS_DIR) .
 build/pkgs.tar.o: build/pkgs.tar
->$(OBJCOPY) -I binary -O elf32-i386 -B i386 $< $@
+>$(OBJCOPY) -I binary -O elf32-i386 $< $@
 
 include Makefile.arm64
