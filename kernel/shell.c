@@ -501,6 +501,7 @@ void shell_run(void) {
             fs_node_t* dst = 0;
             if (vfs_resolve_link(path)) vfs_delete(path);
             int rc = vfs_create(path, VFS_FILE, &dst);
+            if (rc == VFS_OK && dst) dst->owner = saved;   // v0.6.25 N1
             if (rc != VFS_OK || !dst) {
                 perm_set_level(saved);
                 console_puts("installb: cannot create "); console_puts(path); console_puts("\n");

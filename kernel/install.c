@@ -84,6 +84,7 @@ int install_from_mnt(const char* only_name) {
         if (vfs_resolve_link(path)) vfs_delete(path);
         int rc = vfs_create(path, VFS_FILE, &dst);
         if (rc == VFS_OK && dst) {
+            dst->owner = saved;   // v0.6.25 N1：安装文件属主 = 请求者
             if (copy_node(dst, ch) == 0) {
                 installed++;
                 console_puts("[INSTALL] /mnt/"); console_puts(ch->name);

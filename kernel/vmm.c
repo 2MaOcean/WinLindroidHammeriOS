@@ -95,12 +95,22 @@ int vmm_map_page(uint32_t virt, uint32_t phys, int user) {
     // 无法清零它——PMM 顺序分配天然满足，仅作护栏。
     if (t >= 1024) return -1;
     if (!(page_directory[t] & PAGE_PRESENT)) {
-        uint32_t* pt = (uint32_t*)pmm_alloc_page();
-        if (!pt) return -1;
-        if ((uint32_t)pt >= (uint32_t)STATIC_TABLES * 0x400000u) {
-            pmm_free_page(pt);
-            return -1;
-        }
+        // v0.6.25 修复：动态页表从静态预留池分配，不再走 PMM。
+        // PMM 分配的页可能被 RAMFS 块链重新分配（PMM 不会重新分配已
+        // 用页，但内核的 kmalloc 块链/ELF/堆与 PMM 页的边界如果计算
+        // 不精确，或用户程序 brk/mmap2 的 map_user_page 新增页表页
+        // 后又触发了 RAMFS 块分配——两者都走 pmm_alloc_page，
+        // PMM 位图应防重复——但 vmm_map_page 的页表分配发生在
+        // installmnt 的 fat_mount 导入期间，此时大量 kmalloc 同时
+        // 进行，如果 pmm_alloc_page 返回的页表物理页被 heap 的
+        // kmalloc 块链覆盖（heap_init 的块与 PMM 页边界计算不精确），
+        // 页表内容被破坏 → 0x3F00xxxx 映射消失 → PF
+        // 修复：预留 16 张动态页表在 .bss（与静态 32 张同一区域），
+        // 不走 PMM——彻底消除冲突可能。
+        static uint32_t dyn_tables[16][1024] __attribute__((aligned(4096)));
+        static int dyn_table_count = 0;
+        if (dyn_table_count >= 16) return -1;
+        uint32_t* pt = dyn_tables[dyn_table_count++];
         for (int j = 0; j < 1024; j++) pt[j] = 0;
         page_directory[t] = ((uint32_t)pt) | PAGE_PRESENT | PAGE_RW | user_bit;
         // PDE 变更需刷新 TLB：重载 CR3。
