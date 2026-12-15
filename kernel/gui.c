@@ -53,22 +53,38 @@ static int sel = 0;          // 选中的卡片
 static int running = 0;
 
 // ---------------- 键盘（ESC 序列解析方向键） ----------------
-// 返回：'L'/'R'/'U'/'D'（方向键）、'\n'（Enter）、0x1B（Esc）、普通字符
+// 状态机版本：3 字符 ESC[C/D/A/B 可能在不同轮询周期到达
+static int esc_state = 0;  // 0=正常, 1=等'[', 2=等方向码
 static char gui_getkey(void) {
     char c = input_getchar();
-    if (c == 0) return 0;
-    if (c != 0x1B) return c;
-    // ESC 序列：等待 '[' 与最终字节（非阻塞轮询拼接）
-    char c2 = input_getchar();
-    if (c2 != '[') return (c2 == 0) ? 0x1B : c2;
-    char c3 = input_getchar();
-    switch (c3) {
-    case 'A': return 'U';
-    case 'B': return 'D';
-    case 'C': return 'R';
-    case 'D': return 'L';
-    default:  return c3;
+    if (c == 0) {
+        // 无数据时如果 ESC 状态机卡在中间，超时重置
+        // （简化：不超时，等下一字符即可——串口/键盘都是字符流）
+        if (esc_state > 0) {
+            // 试着再读一次（可能刚到）
+            c = input_getchar();
+            if (c == 0) return 0;  // 状态机继续等待
+        } else {
+            return 0;
+        }
     }
+    if (esc_state == 1) {
+        esc_state = 0;
+        if (c == '[') { esc_state = 2; return 0; }  // 等方向码
+        return c;  // 非 '['：ESC 后跟普通字符
+    }
+    if (esc_state == 2) {
+        esc_state = 0;
+        switch (c) {
+        case 'A': return 'U';
+        case 'B': return 'D';
+        case 'C': return 'R';
+        case 'D': return 'L';
+        default:  return c;
+        }
+    }
+    if (c == 0x1B) { esc_state = 1; return 0; }  // ESC 开始
+    return c;
 }
 
 // ---------------- 绘制 ----------------
@@ -115,69 +131,66 @@ static void draw_card(uint32_t idx, uint32_t x) {
 }
 
 static void draw_desktop(void) {
-    gfx_fill_rect(0, 0, 1024, 768, C_BG);
+    uint32_t W = gfx_width(), H = gfx_height();
+    gfx_fill_rect(0, 0, W, H, C_BG);
     // 顶栏
-    gfx_fill_rect(0, 0, 1024, BAR_H, C_BAR);
+    gfx_fill_rect(0, 0, W, BAR_H, C_BAR);
     gfx_text_trans(12, 8, "WLH OS", 0xFFFFFFu);
-    gfx_text_trans(90, 8, "flat desktop", C_DIM);
     // 右侧权限徽章（彩色圆点 + 等级名）
     const char* lvl = perm_level_name(perm_get_level());
     uint32_t dot = (perm_get_level() >= PERM_ROOT) ? 0xFF6B6Bu :
                    (perm_get_level() == PERM_ADMIN) ? C_ACCENT2 : C_ACCENT3;
     uint32_t lw = 8 * klen_g(lvl);
-    gfx_fill_round(1024 - lw - 40, 8, 14, 14, dot, 7);
-    gfx_text_trans(1024 - lw - 18, 8, lvl, C_TEXT);
+    gfx_fill_round(W - lw - 40, 8, 14, 14, dot, 7);
+    gfx_text_trans(W - lw - 18, 8, lvl, C_TEXT);
     // 卡片行
     uint32_t total = APP_COUNT * CARD_W + (APP_COUNT - 1) * CARD_GAP;
-    uint32_t x0 = (1024 - total) / 2;
+    uint32_t x0 = (W - total) / 2;
     for (uint32_t i = 0; i < APP_COUNT; i++) draw_card(i, x0 + i * (CARD_W + CARD_GAP));
     // 底部提示
-    gfx_text_trans(12, 768 - 24, "arrows/A D: select   Enter: open   Esc: exit to shell", C_DIM);
+    gfx_text_trans(12, H - 24, "arrows/A D: select   Enter: open   Esc: exit to shell", C_DIM);
 }
 
 // ---------------- Files 窗口 ----------------
 #define FILES_MAX 14
 static void run_files(void) {
     fs_node_t* cwd = vfs_get_cwd();
+    uint32_t W = gfx_width(), H = gfx_height();
+    uint32_t win_w = W - 224; if (win_w > 800) win_w = 800;
+    uint32_t win_x = (W - win_w) / 2;
     int sel_i = 0;
     int scroll = 0;
     int redraw = 1;
     int exit_w = 0;
     fs_node_t* entries[FILES_MAX + 1];
     int n = 0;
-    // 快照目录条目（单线程：遍历一次缓存）
     for (fs_node_t* ch = cwd->first_child; ch && n < FILES_MAX + 1; ch = ch->next_sibling)
         entries[n++] = ch;
-    // 内核消息行（选中文件预览）
-    char preview[240]; preview[0] = 0;
+    char preview[240];
+    for (int i = 0; i < 240; i++) preview[i] = 0;  // N3：全量清零
     while (!exit_w) {
         if (redraw) {
-            gfx_fill_rect(0, 0, 1024, 768, C_BG);
-            // 窗口
-            gfx_fill_round(112, 60, 800, 560, C_WIN, 10);
-            gfx_fill_round(112, 60, 800, 36, 0xE4E4EE, 10);
-            gfx_text_trans(128, 68, "Files - ", C_WINTXT);
+            gfx_fill_rect(0, 0, W, H, C_BG);
+            gfx_fill_round(win_x, 60, win_w, 560, C_WIN, 10);
+            gfx_fill_round(win_x, 60, win_w, 36, 0xE4E4EE, 10);
+            gfx_text_trans(win_x + 16, 68, "Files - ", C_WINTXT);
             char pb[128];
             vfs_get_cwd_path(pb, sizeof(pb));
-            gfx_text_trans(128 + 64, 68, pb, C_WINTXT);
-            // Esc 提示
-            gfx_text_trans(840, 68, "Esc back", 0x8888A0);
-            // 列表
+            gfx_text_trans(win_x + 80, 68, pb, C_WINTXT);
+            gfx_text_trans(win_x + win_w - 90, 68, "Esc back", 0x8888A0);
             for (int i = 0; i < FILES_MAX; i++) {
                 int idx = scroll + i;
                 if (idx >= n) break;
                 fs_node_t* e = entries[idx];
                 uint32_t y = 112 + i * 28;
-                if (idx == sel_i) gfx_fill_rect(128, y - 4, 752, 26, 0xDCE8FF);
+                if (idx == sel_i) gfx_fill_rect(win_x + 16, y - 4, win_w - 32, 26, 0xDCE8FF);
                 if (e->flags == VFS_DIR) {
-                    gfx_fill_round(132, y, 18, 14, C_ACCENT2, 3);
-                    gfx_text_at(160, y, e->name, C_WINTXT, C_WIN);
-                    gfx_text_at(640, y, "<dir>", 0x8888A0, C_WIN);
+                    gfx_fill_round(win_x + 20, y, 18, 14, C_ACCENT2, 3);
+                    gfx_text_at(win_x + 48, y, e->name, C_WINTXT, C_WIN);
+                    gfx_text_at(win_x + win_w - 160, y, "<dir>", 0x8888A0, C_WIN);
                 } else {
-                    gfx_text_at(160, y, e->name, C_WINTXT, C_WIN);
-                    // 大小右对齐
-                    gfx_text_at(620, y, "bytes:", 0x8888A0, C_WIN);
-                    // 数字转文本（简单位）
+                    gfx_text_at(win_x + 48, y, e->name, C_WINTXT, C_WIN);
+                    gfx_text_at(win_x + win_w - 200, y, "bytes:", 0x8888A0, C_WIN);
                     char nb[12]; int bi = 0;
                     uint32_t v = e->size;
                     if (!v) nb[bi++] = '0';
@@ -186,15 +199,14 @@ static void run_files(void) {
                     char rev[12]; int ri = 0;
                     while (bi) rev[ri++] = nb[--bi];
                     rev[ri] = 0;
-                    gfx_text_at(700, y, rev, C_WINTXT, C_WIN);
+                    gfx_text_at(win_x + win_w - 140, y, rev, C_WINTXT, C_WIN);
                 }
             }
-            if (n == 0) gfx_text_at(160, 120, "(empty)", 0x8888A0, C_WIN);
-            // 预览区（选中文件前 27 字符 x 2 行）
-            gfx_fill_rect(128, 520, 752, 84, 0xEFEFF6);
-            gfx_text_at(140, 528, "preview:", 0x8888A0, 0xEFEFF6);
-            gfx_text_at(140, 550, preview, C_WINTXT, 0xEFEFF6);
-            gfx_text_at(140, 572, "Enter: preview/open   Up/Down: move", 0x8888A0, 0xEFEFF6);
+            if (n == 0) gfx_text_at(win_x + 48, 120, "(empty)", 0x8888A0, C_WIN);
+            gfx_fill_rect(win_x + 16, 520, win_w - 32, 84, 0xEFEFF6);
+            gfx_text_at(win_x + 28, 528, "preview:", 0x8888A0, 0xEFEFF6);
+            gfx_text_at(win_x + 28, 550, preview, C_WINTXT, 0xEFEFF6);
+            gfx_text_at(win_x + 28, 572, "Enter: preview/open   Up/Down: move", 0x8888A0, 0xEFEFF6);
             redraw = 0;
         }
         char k = gui_getkey();
@@ -207,8 +219,8 @@ static void run_files(void) {
             int idx = scroll + sel_i;
             if (idx < n) {
                 fs_node_t* e = entries[idx];
-                // 预览前 27 字节（文本可打印化）
-                for (int i = 0; i < 27; i++) preview[i] = 0;
+                // N3：全量清零（240B），消除残留
+                for (int i = 0; i < 240; i++) preview[i] = 0;
                 if (e->flags == VFS_FILE && e->size > 0) {
                     char pb2[32];
                     vfs_read_at(e, 0, pb2, 27);
@@ -227,17 +239,18 @@ static void run_files(void) {
 
 // ---------------- About 窗口 ----------------
 static void run_about(void) {
-    gfx_fill_rect(0, 0, 1024, 768, C_BG);
-    gfx_fill_round(212, 100, 600, 400, C_WIN, 12);
-    gfx_fill_round(212, 100, 600, 36, 0xE4E4EE, 12);
-    gfx_text_trans(228, 108, "About WLH OS", C_WINTXT);
-    gfx_text_trans(820 - 90, 108, "Esc back", 0x8888A0);
-    gfx_text_trans(240, 170, "WinLindroidHammeriOS " WLH_VERSION, C_WINTXT);
-    gfx_text_trans(240, 200, "flat desktop / Linux app compat / 5-level perm", C_DIM);
+    uint32_t W = gfx_width(), H = gfx_height();
+    uint32_t ab_x = (W - 600) / 2, ab_y = (H - 400) / 2;
+    gfx_fill_rect(0, 0, W, H, C_BG);
+    gfx_fill_round(ab_x, ab_y, 600, 400, C_WIN, 12);
+    gfx_fill_round(ab_x, ab_y, 600, 36, 0xE4E4EE, 12);
+    gfx_text_trans(ab_x + 16, ab_y + 8, "About WLH OS", C_WINTXT);
+    gfx_text_trans(ab_x + 600 - 90, ab_y + 8, "Esc back", 0x8888A0);
+    gfx_text_trans(ab_x + 28, ab_y + 70, "WinLindroidHammeriOS " WLH_VERSION, C_WINTXT);
+    gfx_text_trans(ab_x + 28, ab_y + 100, "flat desktop / Linux app compat / 5-level perm", C_DIM);
     char memline[96];
     uint32_t fb2, lg2, us2;
     heap_stats(&fb2, &lg2, &us2);
-    // 简单拼接（避免 snprintf）
     const char* p1 = "heap used=";
     int q = 0;
     for (int i = 0; p1[i]; i++) memline[q++] = p1[i];
@@ -248,11 +261,11 @@ static void run_about(void) {
     const char* p2 = " bytes";
     for (int i = 0; p2[i]; i++) memline[q++] = p2[i];
     memline[q] = 0;
-    gfx_text_at(240, 240, memline, C_WINTXT, C_WIN);
+    gfx_text_at(ab_x + 28, ab_y + 140, memline, C_WINTXT, C_WIN);
     const char* lvl = perm_level_name(perm_get_level());
-    gfx_text_at(240, 280, "permission: ", C_WINTXT, C_WIN);
-    gfx_text_at(336, 280, lvl, C_WINTXT, C_WIN);
-    gfx_text_at(240, 330, "arrows/A D: nothing   Esc: close", C_DIM, C_WIN);
+    gfx_text_at(ab_x + 28, ab_y + 180, "permission: ", C_WINTXT, C_WIN);
+    gfx_text_at(ab_x + 124, ab_y + 180, lvl, C_WINTXT, C_WIN);
+    gfx_text_at(ab_x + 28, ab_y + 230, "arrows/A D: nothing   Esc: close", C_DIM, C_WIN);
     while (1) {
         char k = gui_getkey();
         if (k == 0x1B) break;

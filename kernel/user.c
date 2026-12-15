@@ -172,15 +172,28 @@ int user_start(const char* name) {
             while (*pre && pi < sizeof(path) - 1) path[pi++] = *pre++;
         }
         while (*n && pi < sizeof(path) - 2) path[pi++] = *n++;
-        // 补 .elf 后缀（若无后缀）
-        int haself = pi > 4 && path[pi-4] == '.' && path[pi-3] == 'e'
-                   && path[pi-2] == 'l' && path[pi-1] == 'f';
+        // v0.6.28：大小写不敏感后缀检测 + 多候选查找
+        // installmnt 从 FAT 装入的文件名可能是 MYTOOL.ELF（大写后缀）
+        int haself = pi > 4 && path[pi-4] == '.'
+                   && (path[pi-3] | 32) == 'e' && (path[pi-2] | 32) == 'l'
+                   && (path[pi-1] | 32) == 'f';
         if (!haself && pi + 4 < sizeof(path)) {
             path[pi++] = '.'; path[pi++] = 'e'; path[pi++] = 'l'; path[pi++] = 'f';
         }
         path[pi] = '\0';
 
         fs_node_t* f = vfs_resolve(path);
+        if (!f) {
+            // 大小写不敏感查找：全路径转小写再试
+            char lower[64];
+            for (uint32_t k = 0; k <= pi && k < sizeof(lower); k++) {
+                char ch = path[k];
+                lower[k] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
+            }
+            lower[sizeof(path)-1] = '\0';
+            f = vfs_resolve(lower);
+            if (f) { for (uint32_t k = 0; k <= pi; k++) path[k] = lower[k]; }
+        }
         if (!f || (f->flags & 1) || f->size < 52 || f->size > 32 * 1024) {
             console_puts("[USER] unknown program / not found: ");
             console_puts(path);

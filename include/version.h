@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.28-beta (vmm page table fix)"
+#define WLH_VERSION "v0.6.29-beta (keyboard+install+gui fix)"
 
 #endif

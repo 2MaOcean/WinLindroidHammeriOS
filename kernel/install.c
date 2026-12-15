@@ -37,9 +37,11 @@ static int copy_node(fs_node_t* dst, fs_node_t* src) {
     static char cpbuf[4096];
     uint32_t off = 0;
     while (off < src->size) {
+        // v0.6.28：+1 补偿 vfs_read_at 的文本语义（少读 1B 补 '\0'），
+        // 否则最后一个字节丢失（8700→8699 的根因）
         uint32_t can = src->size - off;
         if (can > sizeof(cpbuf) - 1) can = sizeof(cpbuf) - 1;
-        int got = vfs_read_at(src, off, cpbuf, can);
+        int got = vfs_read_at(src, off, cpbuf, can + 1);
         if (got <= 0) {
             // 二进制语义：size 处返回 0 是正常 EOF，不是失败
             break;

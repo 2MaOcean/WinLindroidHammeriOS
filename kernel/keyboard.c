@@ -9,6 +9,7 @@ static inline uint8_t inb(uint16_t port) {
 }
 
 static int shift_pressed = 0;
+static int e0_prefix = 0;
 
 // 标准 US 键盘映射表
 static const char keymap_lower[] = {
@@ -35,6 +36,22 @@ void keyboard_interrupt_handler(void) {
 
     // 忽略按键释放（高位为1）
     if (scancode & 0x80) return;
+
+    // v0.6.28：0xE0 扩展键前缀——方向键/End/Home 等
+    if (scancode == 0xE0) { e0_prefix = 1; return; }
+
+    if (e0_prefix) {
+        e0_prefix = 0;
+        switch (scancode) {
+        case 0x48: input_push(0x1B); input_push('['); input_push('A'); return;
+        case 0x50: input_push(0x1B); input_push('['); input_push('B'); return;
+        case 0x4B: input_push(0x1B); input_push('['); input_push('D'); return;
+        case 0x4D: input_push(0x1B); input_push('['); input_push('C'); return;
+        case 0x4F: input_push(0x1B); input_push('['); input_push('F'); return;
+        case 0x47: input_push(0x1B); input_push('['); input_push('H'); return;
+        default: return;
+        }
+    }
 
     char c = 0;
     if (scancode < sizeof(keymap_lower)) {

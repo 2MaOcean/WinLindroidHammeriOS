@@ -106,7 +106,7 @@ build/lnx_elf_bin.h: build/lnx.elf | build
 
 # v0.6.24 Linux 软件安装路线1：pkgs.tar 内嵌内核（objcopy 二进制段）
 # 安装软件 = 把 .elf 放进 pkgs/ 目录 → tar → objcopy 进内核 → 重打 ISO
-OBJCOPY ?= objcopy
+OBJCOPY := i686-linux-gnu-objcopy
 PKGS_DIR := pkgs
 build/pkgs.tar: $(wildcard $(PKGS_DIR)/*) | build
 >@mkdir -p $(PKGS_DIR)
