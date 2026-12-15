@@ -73,12 +73,16 @@ int install_from_mnt(const char* only_name) {
             continue;   // 无指定名时只装 .elf
         }
         tried++;
-        // 安装到 /bin/<name>
+        // 安装到 /bin/<name>——文件名转小写（FAT 8.3 名全大写，
+        // 规范化后 user 命令的 .elf 后缀补全和大小写查找自然命中）
         char path[112];
         int p = 0;
         const char* pre = "/bin/";
         while (*pre) path[p++] = *pre++;
-        for (int k = 0; ch->name[k] && p < 110; k++) path[p++] = ch->name[k];
+        for (int k = 0; ch->name[k] && p < 110; k++) {
+            char c = ch->name[k];
+            path[p++] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+        }
         path[p] = 0;
         uint32_t saved = perm_get_level();
         perm_set_level(PERM_SUPERROOT);
