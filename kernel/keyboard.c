@@ -42,17 +42,14 @@ void keyboard_interrupt_handler(void) {
     if (scancode == 0x2A || scancode == 0x36) { shift_pressed = 1; return; }
     if (scancode == 0xAA || scancode == 0xB6) { shift_pressed = 0; return; }
 
-    // 忽略按键释放（高位为1）
-    if (scancode & 0x80) return;
-
-    // v0.6.28：0xE0 扩展键前缀——方向键/End/Home 等
+    // v0.6.32 修复：0xE0 扩展键前缀必须在"按键释放"判断**之前**处理。
+    // 0xE0 & 0x80 非零——旧代码先 `if (scancode & 0x80) return;` 把 0xE0
+    // 当成 break 丢弃，扩展键分支永远到不了（v0.6.28 的修复从未生效）。
+    // 历史诊断 hist 也被这行拦掉，导致误判成"QEMU sendkey 不发 0xE0"。
     kbd_last_scancode = scancode;
     kbd_hist[kbd_hist_pos] = scancode;
     kbd_hist_pos = (kbd_hist_pos + 1) & 7;
     if (scancode == 0xE0) {
-        // break 序列的 0xE0（如 0xE0 0xCD）与 make 相同——无法区分，
-        // 但 break 的第二字节高位为 1 会被"忽略释放"分支吃掉，
-        // e0_prefix 会残留 → 下一个真实按键被误判。用释放分支清零：
         e0_prefix = 1;
         kbd_ext_events++;
         return;
@@ -60,7 +57,7 @@ void keyboard_interrupt_handler(void) {
 
     if (e0_prefix) {
         e0_prefix = 0;
-        if (scancode & 0x80) return;  // 扩展键释放——丢弃（prefix 已清）
+        if (scancode & 0x80) return;  // 扩展键释放（0xE0 0xCD 等）——丢弃
         kbd_ext_mapped++;
         switch (scancode) {
         case 0x48: input_push(0x1B); input_push('['); input_push('A'); return;
@@ -69,12 +66,12 @@ void keyboard_interrupt_handler(void) {
         case 0x4D: input_push(0x1B); input_push('['); input_push('C'); return;
         case 0x4F: input_push(0x1B); input_push('['); input_push('F'); return;
         case 0x47: input_push(0x1B); input_push('['); input_push('H'); return;
+        case 0x1C: input_push('\n'); return;   // 小键盘 Enter
         default: return;
         }
     }
 
-    // 忽略按键释放（高位为1）——移到 e0_prefix 处理之后（扩展键释放
-    // 需要 prefix 清零逻辑）
+    // 忽略按键释放（高位为1）
     if (scancode & 0x80) return;
 
     char c = 0;

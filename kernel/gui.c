@@ -1,5 +1,6 @@
 #include "gui.h"
 #include "gfx.h"
+#include "idt.h"
 #include "vfs.h"
 #include "permission.h"
 #include "heap.h"
@@ -54,16 +55,24 @@ static int running = 0;
 
 // ---------------- 键盘（ESC 序列解析方向键） ----------------
 // 状态机版本：3 字符 ESC[C/D/A/B 可能在不同轮询周期到达
+// v0.6.32 修复：单按 Esc 是 0x1B 单字节，没有后续 '['——旧状态机
+// 会永久等 '[' 把 Esc 吞掉（GUI 里单按 Esc 退不出窗口/桌面）。
+// 用 tick 超时：ESC 之后 ~3 tick(30ms) 没等到 '[' 就当作 Esc 键返回。
 static int esc_state = 0;  // 0=正常, 1=等'[', 2=等方向码
+static uint32_t esc_tick = 0;
 static char gui_getkey(void) {
     char c = input_getchar();
     if (c == 0) {
-        // 无数据时如果 ESC 状态机卡在中间，超时重置
-        // （简化：不超时，等下一字符即可——串口/键盘都是字符流）
         if (esc_state > 0) {
-            // 试着再读一次（可能刚到）
             c = input_getchar();
-            if (c == 0) return 0;  // 状态机继续等待
+            if (c == 0) {
+                // 超时：单按 Esc（无后续 '['）→ 交回 0x1B
+                if (esc_state == 1 && (timer_get_ticks() - esc_tick) >= 3) {
+                    esc_state = 0;
+                    return 0x1B;
+                }
+                return 0;
+            }
         } else {
             return 0;
         }
@@ -83,7 +92,7 @@ static char gui_getkey(void) {
         default:  return c;
         }
     }
-    if (c == 0x1B) { esc_state = 1; return 0; }  // ESC 开始
+    if (c == 0x1B) { esc_state = 1; esc_tick = timer_get_ticks(); return 0; }  // ESC 开始
     return c;
 }
 
@@ -212,9 +221,9 @@ static void run_files(void) {
         }
         char k = gui_getkey();
         if (k == 0x1B) exit_w = 1;
-        else if (k == 'D' || k == 'B') { if (sel_i < n - 1 && sel_i < FILES_MAX - 1) { sel_i++; redraw = 1; }
+        else if (k == 'D' || k == 'B' || k == 'd' || k == 's') { if (sel_i < n - 1 && sel_i < FILES_MAX - 1) { sel_i++; redraw = 1; }
                                          else if (scroll + sel_i < n - 1) { scroll++; redraw = 1; } }
-        else if (k == 'U' || k == 'A') { if (sel_i > 0) { sel_i--; redraw = 1; }
+        else if (k == 'U' || k == 'A' || k == 'u' || k == 'w') { if (sel_i > 0) { sel_i--; redraw = 1; }
                                          else if (scroll > 0) { scroll--; redraw = 1; } }
         else if (k == '\n' || k == '\r') {
             int idx = scroll + sel_i;
@@ -287,8 +296,8 @@ void gui_run(void) {
         char k = gui_getkey();
         if (k == 0) continue;
         if (k == 0x1B) { running = 0; break; }
-        else if (k == 'R' || k == 'D') { sel = (sel + 1) % APP_COUNT; draw_desktop(); }
-        else if (k == 'L' || k == 'U') { sel = (sel + APP_COUNT - 1) % APP_COUNT; draw_desktop(); }
+        else if (k == 'R' || k == 'D' || k == 'r' || k == 'd') { sel = (sel + 1) % APP_COUNT; draw_desktop(); }
+        else if (k == 'L' || k == 'U' || k == 'l' || k == 'u') { sel = (sel + APP_COUNT - 1) % APP_COUNT; draw_desktop(); }
         else if (k == '\n' || k == '\r') {
             if (sel == APP_FILES) run_files();
             else if (sel == APP_ABOUT) run_about();

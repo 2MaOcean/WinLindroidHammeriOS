@@ -262,6 +262,53 @@ static int gfx_activate(uint64_t phys64, uint32_t w, uint32_t h, uint32_t pitch,
         fb_w = fb_pitch / 4;
     }
 
+    // v0.6.32 修复 U1/U2：GRUB tag 的 height 可能与真实屏不符（实测
+    // 请求 1024x768 实得 1280x800 / 1920x1080，tag 未同步；pitch 有自洽
+    // 修正线索，height 没有）。两条 VBE 通道都试：
+    //   a) std VGA：IO 端口 0x1CE/0x1CF（legacy VBE DISPI）
+    //   b) bochs-display：PCI BAR2 + 0x500 的 MMIO（QEMU 独立设备，
+    //      不响应 0x1CE 端口——v0.6.31 只读端口所以读不到真实高度）
+    // 读到后只增不减地校正 fb_w/fb_h 到硬件真值 → gui 的 gfx_height()
+    // 才能拿到真高度，消除 U1/U2 的黑边。
+    {
+        uint32_t dx = 0, dy = 0;
+        outw_port(0x1CE, 0x00);
+        if (inw_port(0x1CF) == 0xB0C5) {
+            outw_port(0x1CE, 0x01); dx = inw_port(0x1CF);
+            outw_port(0x1CE, 0x02); dy = inw_port(0x1CF);
+        }
+        if (dx < 640 || dy < 480) {
+            for (uint32_t bus = 0; bus < 256 && (dx < 640 || dy < 480); bus++) {
+                for (uint8_t dv = 0; dv < 32; dv++) {
+                    for (uint8_t fn = 0; fn < 8; fn++) {
+                        uint32_t idv = pci_read32((uint8_t)bus, dv, fn, 0x00);
+                        if ((idv & 0xFFFF) == 0xFFFF) { if (fn == 0) break; else continue; }
+                        if (idv != 0x11111234u) continue;
+                        uint32_t bar2 = pci_read32((uint8_t)bus, dv, fn, 0x18) & 0xFFFFFFF0u;
+                        if (!bar2) continue;
+                        if (vmm_map_page(0x3E000000u, bar2, 0) != 0) continue;
+                        volatile uint16_t* vbe = (volatile uint16_t*)(0x3E000000u + 0x500);
+                        if (vbe[0] == 0xB0C5) {
+                            uint16_t x = vbe[1], y = vbe[2];
+                            if (x >= 640 && y >= 480 && x < 4096 && y < 4096) { dx = x; dy = y; }
+                        }
+                    }
+                    if (dx >= 640 && dy >= 480) break;
+                }
+            }
+        }
+        if (dx >= 640 && dy >= 480) {
+            if ((uint32_t)dx > fb_w) fb_w = dx;
+            if ((uint32_t)dy > fb_h) fb_h = dy;
+            fb_bytes = fb_pitch * fb_h;
+            console_puts("[GFX] VBE real resolution ");
+            console_put_dec(fb_w);
+            console_puts("x");
+            console_put_dec(fb_h);
+            console_puts("\n");
+        }
+    }
+
     // 高度协商裕量：真实屏可能高于 tag height（768→800 等），
     // 映射与清屏多盖 GFX_CLEAR_EXTRA_ROWS 行；BAR 空间不足则自动收缩
     uint32_t extra = GFX_CLEAR_EXTRA_ROWS;

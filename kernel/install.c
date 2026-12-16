@@ -125,8 +125,9 @@ static int b64_decode_line(const char* in, int inlen, unsigned char* out) {
     int o = 0;
     int quad[4], qi = 0;
     for (int i = 0; i < inlen; i++) {
+        if (in[i] == '=') break;          // v0.6.32：填充符 = 流结束
         int v = b64val(in[i]);
-        if (v < 0) continue;              // 跳过换行/空白/填充
+        if (v < 0) continue;              // 跳过换行/空白
         quad[qi++] = v;
         if (qi == 4) {
             out[o++] = (unsigned char)((quad[0] << 2) | (quad[1] >> 4));
@@ -159,7 +160,21 @@ int installb_receive(void* dstv, uint32_t total, char linebuf[], int linecap) {
         }
         linebuf[n] = 0;
         if (n == 0) continue;
+        // v0.6.32 加固：拒绝含非 base64 字符的行——若发送方声明的 total
+        // 大于实际负载，旧实现会把后续 shell 命令首字符当 base64 吞掉
+        // 凑够字节数（实测 "cat ..." 的 'c' 被解码成 'q' 追加到文件尾）。
+        {
+            int bad = 0;
+            for (int i = 0; i < n; i++) {
+                char ch = linebuf[i];
+                if (ch == ' ' || ch == '\t' || ch == '=' || ch == '\r') continue;
+                if (b64val(ch) < 0) { bad = 1; break; }
+            }
+            if (bad) { console_puts("INSTALLED-ERROR bad base64 line\n"); return -1; }
+        }
         unsigned char dec[3072];
+        int padded = 0;
+        for (int i = 0; i < n; i++) if (linebuf[i] == '=') { padded = 1; break; }
         int dn = b64_decode_line(linebuf, n, dec);
         if (dn <= 0) continue;
         uint32_t can = (uint32_t)dn;
@@ -169,6 +184,17 @@ int installb_receive(void* dstv, uint32_t total, char linebuf[], int linecap) {
             return -1;
         }
         got += can;
+        // v0.6.32：带 '=' 填充的行就是 base64 流的结尾。若此时还没凑够
+        // 声明的 total，说明发送方把字节数写大了——立刻报错返回，绝不能
+        // 继续读下一行（旧实现会把后续 shell 命令的字符当 base64 吃掉）。
+        if (padded && got < total) {
+            console_puts("INSTALLED-ERROR incomplete ");
+            console_put_dec(got);
+            console_puts("/");
+            console_put_dec(total);
+            console_puts("\n");
+            return -1;
+        }
         // ACK 流控：每 3KB 或收满时回报进度
         if (got % 3072u < (uint32_t)dn || got >= total) {
             console_puts("ACK ");
