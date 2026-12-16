@@ -158,6 +158,7 @@ static void run_files(void) {
     uint32_t W = gfx_width(), H = gfx_height();
     uint32_t win_w = W - 224; if (win_w > 800) win_w = 800;
     uint32_t win_x = (W - win_w) / 2;
+    uint32_t win_y = (H - 560) / 2; if (H < 560 + 60) win_y = 60;
     int sel_i = 0;
     int scroll = 0;
     int redraw = 1;
@@ -171,18 +172,18 @@ static void run_files(void) {
     while (!exit_w) {
         if (redraw) {
             gfx_fill_rect(0, 0, W, H, C_BG);
-            gfx_fill_round(win_x, 60, win_w, 560, C_WIN, 10);
-            gfx_fill_round(win_x, 60, win_w, 36, 0xE4E4EE, 10);
-            gfx_text_trans(win_x + 16, 68, "Files - ", C_WINTXT);
+            gfx_fill_round(win_x, win_y, win_w, 560, C_WIN, 10);
+            gfx_fill_round(win_x, win_y, win_w, 36, 0xE4E4EE, 10);
+            gfx_text_trans(win_x + 16, win_y + 8, "Files - ", C_WINTXT);
             char pb[128];
             vfs_get_cwd_path(pb, sizeof(pb));
-            gfx_text_trans(win_x + 80, 68, pb, C_WINTXT);
-            gfx_text_trans(win_x + win_w - 90, 68, "Esc back", 0x8888A0);
+            gfx_text_trans(win_x + 80, win_y + 8, pb, C_WINTXT);
+            gfx_text_trans(win_x + win_w - 90, win_y + 8, "Esc back", 0x8888A0);
             for (int i = 0; i < FILES_MAX; i++) {
                 int idx = scroll + i;
                 if (idx >= n) break;
                 fs_node_t* e = entries[idx];
-                uint32_t y = 112 + i * 28;
+                uint32_t y = win_y + 52 + i * 28;
                 if (idx == sel_i) gfx_fill_rect(win_x + 16, y - 4, win_w - 32, 26, 0xDCE8FF);
                 if (e->flags == VFS_DIR) {
                     gfx_fill_round(win_x + 20, y, 18, 14, C_ACCENT2, 3);
@@ -202,11 +203,11 @@ static void run_files(void) {
                     gfx_text_at(win_x + win_w - 140, y, rev, C_WINTXT, C_WIN);
                 }
             }
-            if (n == 0) gfx_text_at(win_x + 48, 120, "(empty)", 0x8888A0, C_WIN);
-            gfx_fill_rect(win_x + 16, 520, win_w - 32, 84, 0xEFEFF6);
-            gfx_text_at(win_x + 28, 528, "preview:", 0x8888A0, 0xEFEFF6);
-            gfx_text_at(win_x + 28, 550, preview, C_WINTXT, 0xEFEFF6);
-            gfx_text_at(win_x + 28, 572, "Enter: preview/open   Up/Down: move", 0x8888A0, 0xEFEFF6);
+            if (n == 0) gfx_text_at(win_x + 48, win_y + 60, "(empty)", 0x8888A0, C_WIN);
+            gfx_fill_rect(win_x + 16, win_y + 460, win_w - 32, 84, 0xEFEFF6);
+            gfx_text_at(win_x + 28, win_y + 468, "preview:", 0x8888A0, 0xEFEFF6);
+            gfx_text_at(win_x + 28, win_y + 490, preview, C_WINTXT, 0xEFEFF6);
+            gfx_text_at(win_x + 28, win_y + 512, "Enter: preview/open   Up/Down: move", 0x8888A0, 0xEFEFF6);
             redraw = 0;
         }
         char k = gui_getkey();
@@ -278,6 +279,7 @@ void gui_run(void) {
         console_puts("gui: framebuffer not available\n");
         return;
     }
+    console_set_fb_silent(1);   // v0.6.30：内核日志不上屏（U3）
     running = 1;
     sel = 0;
     draw_desktop();
@@ -293,12 +295,13 @@ void gui_run(void) {
             else if (sel == APP_TERMINAL) {
                 // Terminal = 回字符 shell（GUI 退出）
                 running = 0;
-                console_puts("\n[GUI] terminal mode: back to character shell\n");
                 break;
             }
             if (running) draw_desktop();   // 子窗口关闭后重绘
         }
     }
-    // 退出：恢复字符控制台
+    // 退出：恢复字符控制台（先清屏再恢复输出，避免混显 U5）
+    gfx_clear();
+    console_set_fb_silent(0);
     console_puts("\n[GUI] exited to shell\n");
 }

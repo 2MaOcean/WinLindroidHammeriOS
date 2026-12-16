@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.30-beta (install lowercase fix)"
+#define WLH_VERSION "v0.6.31-beta (console silent+gui height+kbd diag)"
 
 #endif

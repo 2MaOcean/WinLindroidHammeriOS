@@ -338,6 +338,21 @@ void shell_run(void) {
             console_put_dec(serial_oe_count());
             console_puts(" input_drops=");
             console_put_dec(input_get_drops());
+            // v0.6.30：键盘 0xE0 扩展键诊断计数
+            { extern volatile unsigned int kbd_ext_events; extern volatile unsigned int kbd_ext_mapped; extern volatile unsigned int kbd_last_scancode;
+              console_puts(" kbd_ext=");
+              console_put_dec(kbd_ext_events);
+              console_puts(" kbd_map=");
+              console_put_dec(kbd_ext_mapped);
+              console_puts(" kbd_sc=0x");
+              console_puthex32(kbd_last_scancode);
+              { extern volatile unsigned int kbd_hist[8]; extern volatile int kbd_hist_pos;
+                console_puts(" hist=");
+                for (int hi = 0; hi < 8; hi++) {
+                  int idx = (kbd_hist_pos + hi) & 7;
+                  console_puthex32(kbd_hist[idx]);
+                  console_putc(hi == 7 ? '\n' : ' ');
+                } } }
             console_puts("\n");
         }
 

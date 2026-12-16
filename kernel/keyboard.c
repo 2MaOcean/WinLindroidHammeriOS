@@ -10,6 +10,14 @@ static inline uint8_t inb(uint16_t port) {
 
 static int shift_pressed = 0;
 static int e0_prefix = 0;
+// v0.6.30 诊断：0xE0 路径计数（serialstat 的 kbd 行可见）
+volatile uint32_t kbd_ext_events = 0;    // 0xE0 前缀收到次数
+volatile uint32_t kbd_ext_mapped = 0;    // 扩展键成功映射次数
+volatile uint32_t kbd_last_scancode = 0; // 最后一个 scancode
+// v0.6.30：scancode 历史环形（最近 8 个）——诊断 QEMU sendkey 注入
+// 是否携带 0xE0 前缀（本环境实测疑似丢失，serialstat 的 kbd_hist 行）
+volatile unsigned int kbd_hist[8] = {0};
+volatile int kbd_hist_pos = 0;
 
 // 标准 US 键盘映射表
 static const char keymap_lower[] = {
@@ -38,10 +46,22 @@ void keyboard_interrupt_handler(void) {
     if (scancode & 0x80) return;
 
     // v0.6.28：0xE0 扩展键前缀——方向键/End/Home 等
-    if (scancode == 0xE0) { e0_prefix = 1; return; }
+    kbd_last_scancode = scancode;
+    kbd_hist[kbd_hist_pos] = scancode;
+    kbd_hist_pos = (kbd_hist_pos + 1) & 7;
+    if (scancode == 0xE0) {
+        // break 序列的 0xE0（如 0xE0 0xCD）与 make 相同——无法区分，
+        // 但 break 的第二字节高位为 1 会被"忽略释放"分支吃掉，
+        // e0_prefix 会残留 → 下一个真实按键被误判。用释放分支清零：
+        e0_prefix = 1;
+        kbd_ext_events++;
+        return;
+    }
 
     if (e0_prefix) {
         e0_prefix = 0;
+        if (scancode & 0x80) return;  // 扩展键释放——丢弃（prefix 已清）
+        kbd_ext_mapped++;
         switch (scancode) {
         case 0x48: input_push(0x1B); input_push('['); input_push('A'); return;
         case 0x50: input_push(0x1B); input_push('['); input_push('B'); return;
@@ -52,6 +72,10 @@ void keyboard_interrupt_handler(void) {
         default: return;
         }
     }
+
+    // 忽略按键释放（高位为1）——移到 e0_prefix 处理之后（扩展键释放
+    // 需要 prefix 清零逻辑）
+    if (scancode & 0x80) return;
 
     char c = 0;
     if (scancode < sizeof(keymap_lower)) {

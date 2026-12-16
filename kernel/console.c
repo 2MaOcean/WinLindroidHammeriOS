@@ -136,9 +136,15 @@ void console_clear(void) {
 
 // 双路输出：串口（脚本/调试）+ framebuffer 屏幕（正常使用）。
 // gfx_ready() 之前只走串口（gfx 初始化本身也要打印状态）。
+// v0.6.30：GUI 模式静默——内核日志不再画到 framebuffer（U3 残留根因：
+// GUI 运行期间 console_puts 的日志直接绘制在桌面上）。串口照常输出。
+static int console_fb_silent = 0;
+void console_set_fb_silent(int silent) { console_fb_silent = silent; }
+
 void console_putc(char c) {
     if (c == '\n') serial_putc('\r');
     serial_putc(c);
+    if (console_fb_silent) return;
     if (c == '\n') gfx_putc('\n');
     gfx_putc(c);
 }
