@@ -5,6 +5,6 @@
 #ifndef WLH_VERSION_H
 #define WLH_VERSION_H
 
-#define WLH_VERSION "v0.6.32-beta (kbd 0xE0 + real height + esc fix)"
+#define WLH_VERSION "v0.6.33-beta (mouse + clock + ui polish)"
 
 #endif

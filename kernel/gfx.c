@@ -496,3 +496,17 @@ void gfx_text_trans(uint32_t x, uint32_t y, const char* s, uint32_t fg) {
         px += 8;
     }
 }
+
+
+// v0.6.33 鼠标光标用：矩形像素反色（XOR 0xFFFFFF）——擦除/重画同一区域两次即恢复
+void gfx_invert_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (!active) return;
+    for (uint32_t yy = 0; yy < h; yy++) {
+        if (y + yy >= fb_h) break;
+        uint32_t* line = (uint32_t*)(fb + (y + yy) * fb_pitch);
+        for (uint32_t xx = 0; xx < w; xx++) {
+            if (x + xx >= fb_w) break;
+            line[x + xx] ^= 0x00FFFFFFu;
+        }
+    }
+}

@@ -55,6 +55,7 @@ ISR_NOERR 31
 ISR_NOERR 32
 ISR_NOERR 33
 ISR_NOERR 36   ; IRQ4 串口接收（v0.6.14）
+ISR_NOERR 44   ; IRQ12 PS/2 鼠标（v0.6.33）
 ISR_NOERR 128
 
 global isr_common_stub

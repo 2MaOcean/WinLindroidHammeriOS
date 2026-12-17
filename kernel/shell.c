@@ -265,6 +265,8 @@ void shell_run(void) {
             console_puts("Commands:\n");
             console_puts("  help | ver | whoami | clear | uptime | meminfo | audit\n");
             console_puts("  serialstat                          # UART output stats\n");
+            console_puts("  mouse                               # PS/2 mouse status\n");
+            console_puts("  rtc                                 # CMOS RTC clock\n");
             console_puts("  ls [path] | cd <path> | pwd | mkdir <path> | touch <path>\n");
             console_puts("  echo <text> [> file | >> file] | cat <file> | rm <path>\n");
             console_puts("  ln <target> <linkname>              # create symlink (v0.6.17)\n");
@@ -319,6 +321,28 @@ void shell_run(void) {
         else if (streq(cmd, "audit")) {
             console_puts("Permission audit log (newest last):\n");
             perm_audit_dump();
+        }
+        else if (streq(cmd, "rtc")) {
+            // v0.6.33：CMOS RTC 时钟读取（GUI 顶栏时钟同一数据源）
+            extern int rtc_read(uint8_t*, uint8_t*, uint8_t*);
+            uint8_t hh = 0, mm = 0, ss = 0;
+            if (rtc_read(&hh, &mm, &ss) == 0) {
+                console_puts("rtc: ");
+                console_put_dec(hh); console_puts(":");
+                console_put_dec(mm); console_puts(":");
+                console_put_dec(ss); console_puts("\n");
+            } else console_puts("rtc: unavailable\n");
+        }
+        else if (streq(cmd, "mouse")) {
+            // v0.6.33：PS/2 鼠标状态诊断
+            extern int mouse_ready(void); extern int mouse_x(void); extern int mouse_y(void);
+            extern volatile unsigned int mouse_irq_count; extern volatile unsigned int mouse_pkt_count;
+            console_puts("mouse ready="); console_put_dec((uint32_t)mouse_ready());
+            console_puts(" x="); console_put_dec((uint32_t)mouse_x());
+            console_puts(" y="); console_put_dec((uint32_t)mouse_y());
+            console_puts(" irq="); console_put_dec(mouse_irq_count);
+            console_puts(" pkts="); console_put_dec(mouse_pkt_count);
+            console_puts("\n");
         }
         else if (streq(cmd, "serialstat")) {
             // 串口输出诊断：排空状态与 hlt 使用情况（停摆抓现行用）

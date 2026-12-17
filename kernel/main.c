@@ -16,6 +16,7 @@
 #include "fat.h"     // v0.6.21：FAT32 只读导入挂载
 #include "pkgs.h"    // v0.6.24：ISO /pkgs 软件装载
 #include "gfx.h"
+#include "mouse.h"  // v0.6.33：PS/2 鼠标
 #include "types.h"
 
 #include "version.h"   // 版本单一来源（banner 与 ver 共用，v0.6.10 N4 修复）
@@ -98,6 +99,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info) {
     fat_mount();         post_code(0x6D);
     devfs_populate();    // v0.6.17：/dev/sdX 设备节点 + srn 导航目录设备链接（须在 ata_scan 后）
     pit_init();          // 100Hz 时钟
+    if (gfx_ready()) mouse_init((int)gfx_width(), (int)gfx_height());
     post_code(0x80);
 
     console_puts("\n[SYS] Kernel init complete. Type 'help' for commands.\n");

@@ -20,3 +20,6 @@ void gfx_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb)
 void gfx_fill_round(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb, uint32_t r);
 void gfx_text_at(uint32_t x, uint32_t y, const char* s, uint32_t fg, uint32_t bg);
 void gfx_text_trans(uint32_t x, uint32_t y, const char* s, uint32_t fg);
+
+// v0.6.33 鼠标光标（反色矩形）
+void gfx_invert_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
