@@ -89,15 +89,24 @@ static void cursor_after_redraw(void) {
 // 没等到 '[' 就当作 Esc 键返回。
 static int esc_state = 0;  // 0=正常, 1=等'[', 2=等方向码
 static uint32_t esc_tick = 0;
+static int esc_empty = 0;
 static char gui_getkey(void) {
     char c = input_getchar();
     if (c == 0) {
         if (esc_state > 0) {
             c = input_getchar();
             if (c == 0) {
-                if (esc_state == 1 && (timer_get_ticks() - esc_tick) >= 3) {
-                    esc_state = 0;
-                    return 0x1B;
+                // v0.6.33：单按 Esc 是单字节 0x1B，后面没有 '['。
+                // 之前依赖 tick 超时（30ms）——但 tick 在 GUI 忙轮询下
+                // 可能不推进（或串口输入与 tick 不同步），Esc 被吞。
+                // ESC[ 三字节在串口 FIFO / PS/2 中断里是连续到达的，
+                // 两次读空即可判定为单 Esc，立即交回 0x1B。
+                if (esc_state == 1) {
+                    esc_empty++;
+                    if (esc_empty >= 2 || (timer_get_ticks() - esc_tick) >= 3) {
+                        esc_state = 0; esc_empty = 0;
+                        return 0x1B;
+                    }
                 }
                 return 0;
             }
@@ -120,7 +129,7 @@ static char gui_getkey(void) {
         default:  return c;
         }
     }
-    if (c == 0x1B) { esc_state = 1; esc_tick = timer_get_ticks(); return 0; }
+    if (c == 0x1B) { esc_state = 1; esc_empty = 0; esc_tick = timer_get_ticks(); return 0; }  // ESC 开始
     return c;
 }
 
@@ -338,7 +347,7 @@ static void run_files(void) {
                 cursor_show(mouse_x(), mouse_y());
             }
             if (click && mouse_ready()) {
-                int mx = mouse_x(), my = mouse_y();
+                int my = mouse_y();
                 if (my >= (int)win_y + 52 && my < (int)win_y + 52 + FILES_MAX * 28) {
                     int row = (my - (int)(win_y + 52)) / 28;
                     int idx = scroll + row;
